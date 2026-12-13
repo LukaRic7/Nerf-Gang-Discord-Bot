@@ -61,12 +61,12 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { x: coordinates[0], y: coordinates[1], z: coordinates[2] };
+    return { x: coordinates[1], y: coordinates[0], z: coordinates[2] };
 }
 
-function markLocation(image, y, x) {
-    const pixelX = Math.round(x * (image.width - 1));
-    const pixelY = Math.round(y * (image.height - 1));
+function markLocation(image, x, y) {
+    const pixelX = Math.round(x * image.width);
+    const pixelY = Math.round(y * image.height);
     const outerRadius = 12;
     const innerRadius = 8;
 
