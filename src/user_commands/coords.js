@@ -66,9 +66,9 @@ function parseCoordinates(input) {
 
 function markLocation(image, x, y) {
     const pixelX = Math.round(x * (image.width - 1));
-    const pixelY = Math.round((1 - y) * (image.height - 1));
-    const outerRadius = 9;
-    const innerRadius = 6;
+    const pixelY = Math.round(y * (image.height - 1));
+    const outerRadius = 24;
+    const innerRadius = 16;
 
     for (let offsetY = -outerRadius; offsetY <= outerRadius; offsetY++) {
         for (let offsetX = -outerRadius; offsetX <= outerRadius; offsetX++) {
@@ -80,10 +80,10 @@ function markLocation(image, x, y) {
             if (targetX < 0 || targetX >= image.width || targetY < 0 || targetY >= image.height) continue;
 
             const index = (image.width * targetY + targetX) * 4;
-            const isCenter = distance <= innerRadius * innerRadius;
-            image.data[index] = 255;
-            image.data[index + 1] = isCenter ? 35 : 255;
-            image.data[index + 2] = isCenter ? 35 : 255;
+            const isDot = distance <= innerRadius * innerRadius;
+            image.data[index] = isDot ? 255 : 255;
+            image.data[index + 1] = isDot ? 35 : 255;
+            image.data[index + 2] = isDot ? 35 : 255;
             image.data[index + 3] = 255;
         }
     }
