@@ -126,7 +126,7 @@ module.exports = {
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
-        const mapPath = path.join(__dirname, '..', '..', 'assets', 'world-map.png');
+        const mapPath = path.join(__dirname, '..', 'assets', 'world-map.png');
         const image = PNG.sync.read(fs.readFileSync(mapPath));
         const mapX = (coordinates.x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX);
         const mapY = (coordinates.y - MAP_BOUNDS.minY) / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY);
