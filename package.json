@@ -1,0 +1,25 @@
+{
+  "name": "nerf-gang-discord-bot",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/index.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LukaRic7/Nerf-Gang-Discord-Bot.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/LukaRic7/Nerf-Gang-Discord-Bot/issues"
+  },
+  "homepage": "https://github.com/LukaRic7/Nerf-Gang-Discord-Bot#readme",
+  "description": "",
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "pngjs": "^7.0.0"
+  }
+}
