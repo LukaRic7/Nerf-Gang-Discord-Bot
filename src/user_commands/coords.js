@@ -64,7 +64,7 @@ function parseCoordinates(input) {
     return { x: coordinates[0], y: coordinates[1], z: coordinates[2] };
 }
 
-function markLocation(image, x, y) {
+function markLocation(image, y, x) {
     const pixelX = Math.round(x * (image.width - 1));
     const pixelY = Math.round(y * (image.height - 1));
     const outerRadius = 24;
