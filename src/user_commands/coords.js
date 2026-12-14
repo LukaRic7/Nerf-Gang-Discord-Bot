@@ -17,8 +17,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const MAP_BOUNDS = {
-    minY: -607000,
-    maxY: 512000,
+    minZ: -607000,
+    maxZ: 512000,
     minX: -502000,
     maxX: 602000
 };
@@ -86,18 +86,18 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { z: coordinates[1], x: coordinates[0], y: coordinates[2] };
+    return { z: coordinates[0], x: coordinates[1], y: coordinates[2] };
 }
 
 function isWithinMap(coordinates) {
     return coordinates.x >= MAP_BOUNDS.minX && coordinates.x <= MAP_BOUNDS.maxX
-        && coordinates.y >= MAP_BOUNDS.minY && coordinates.y <= MAP_BOUNDS.maxY;
+        && coordinates.z >= MAP_BOUNDS.minZ && coordinates.z <= MAP_BOUNDS.maxZ;
 }
 
 function getMapPoint(image, coordinates) {
     return {
         x: (coordinates.x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX) * (image.width - 1),
-        y: (coordinates.y - MAP_BOUNDS.minY) / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY) * (image.height - 1)
+        y: (coordinates.z - MAP_BOUNDS.minZ) / (MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ) * (image.height - 1)
     };
 }
 
@@ -110,7 +110,7 @@ function getMapCrop(points, imageWidth, imageHeight) {
         / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX)
         * (imageWidth - 1);
     const marginY = MIN_MAP_MARGIN_UNITS
-        / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY)
+        / (MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ)
         * (imageHeight - 1);
     const size = Math.min(
         imageWidth,
@@ -196,7 +196,7 @@ async function renderMap(locations) {
 function createMapEmbed(locations) {
     const description = locations
         .slice(0, 30)
-        .map(({ displayName, coordinates }) => `${displayName}: \`${coordinates.x}, ${coordinates.y}\``)
+        .map(({ displayName, coordinates }) => `${displayName}: \`${coordinates.x}, ${coordinates.z}\``)
         .join('\n');
     const remainingCount = locations.length - Math.min(locations.length, 30);
 
@@ -357,7 +357,7 @@ module.exports = {
             const embed = new EmbedBuilder()
                 .setColor(0xff0000)
                 .setTitle('Coordinates outside the map')
-                .setDescription('The X or Y coordinate is outside the world map bounds.');
+                .setDescription('The X or Z coordinate is outside the world map bounds.');
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
