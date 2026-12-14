@@ -31,6 +31,7 @@ const DOT_OUTER_RADIUS = 10;
 const DOT_INNER_RADIUS = 8;
 const MAP_RESOLUTION_2048_THRESHOLD = 768;
 const MAP_RESOLUTION_4096_THRESHOLD = 512;
+const MAP_IMAGE_NAME = 'world-map.jpg';
 const MAP_PATHS = {
     1024: path.join(__dirname, '..', 'assets', 'world-map-1024.png'),
     2048: path.join(__dirname, '..', 'assets', 'world-map-2048.png'),
@@ -189,7 +190,7 @@ async function renderMap(locations) {
         context.fillText(label, boxX + paddingX, boxY + paddingY);
     }
 
-    return canvas.toBuffer('image/png');
+    return canvas.toBuffer('image/jpeg', 90);
 }
 
 function createMapEmbed(locations) {
@@ -203,7 +204,7 @@ function createMapEmbed(locations) {
         .setColor(0x3498db)
         .setTitle('World Map Locations')
         .setDescription(`${description}${remainingCount ? `\n…and ${remainingCount} more.` : ''}`)
-        .setImage('attachment://world-map.png');
+        .setImage(`attachment://${MAP_IMAGE_NAME}`);
 }
 
 function createComponents() {
@@ -303,7 +304,7 @@ async function handleInteraction(interaction) {
 
         await session.message.edit({
             embeds: [createMapEmbed(locations)],
-            files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
+            files: [new AttachmentBuilder(image, { name: MAP_IMAGE_NAME })],
             attachments: [],
             components: createComponents()
         });
@@ -369,7 +370,7 @@ module.exports = {
         const image = await renderMap([...locations.values()]);
         const message = await interaction.editReply({
             embeds: [createMapEmbed([...locations.values()])],
-            files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
+            files: [new AttachmentBuilder(image, { name: MAP_IMAGE_NAME })],
             components: createComponents()
         });
         const session = { locations, message, active: true };
