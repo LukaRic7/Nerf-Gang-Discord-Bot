@@ -24,7 +24,7 @@ const MAP_BOUNDS = {
 
 const MIN_MAP_MARGIN = 300;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
-const ALLOW_MULTIPLE_LOCATIONS_PER_USER = false;
+const ALLOW_MULTIPLE_LOCATIONS_PER_USER = true;
 const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
 const COMPONENT_PREFIX = 'coords:';
 const mapSessions = new Map();
