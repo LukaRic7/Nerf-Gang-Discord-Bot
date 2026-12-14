@@ -36,7 +36,9 @@ client.on('interactionCreate', async (interaction) => {
                 embeds: [],
                 components: []
             };
-            if (interaction.deferred || interaction.replied) {
+            if (interaction.isModalSubmit() && interaction.deferred) {
+                await interaction.followUp({ ...response, flags: MessageFlags.Ephemeral });
+            } else if (interaction.deferred || interaction.replied) {
                 await interaction.editReply(response);
             } else {
                 await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });

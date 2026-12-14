@@ -22,10 +22,19 @@ const MAP_BOUNDS = {
     maxX: 602000
 };
 
-const MIN_MAP_MARGIN = 150;
+const MIN_MAP_MARGIN_UNITS = 100000;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
 const ALLOW_MULTIPLE_LOCATIONS_PER_USER = true;
-const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
+const BASE_MAP_SIZE = 1024;
+const DOT_OUTER_RADIUS = 6;
+const DOT_INNER_RADIUS = 4;
+const MAP_RESOLUTION_2048_THRESHOLD = 768;
+const MAP_RESOLUTION_4096_THRESHOLD = 512;
+const MAP_PATHS = {
+    1024: path.join(__dirname, '..', 'assets', 'world-map-1024.png'),
+    2048: path.join(__dirname, '..', 'assets', 'world-map-2048.png'),
+    4096: path.join(__dirname, '..', 'assets', 'world-map-4096.png')
+};
 const COMPONENT_PREFIX = 'coords:';
 const mapSessions = new Map();
 const messageUpdateQueues = new Map();
@@ -95,10 +104,16 @@ function getMapCrop(points, imageWidth, imageHeight) {
     const maxX = Math.max(...points.map(point => point.x));
     const minY = Math.min(...points.map(point => point.y));
     const maxY = Math.max(...points.map(point => point.y));
+    const marginX = MIN_MAP_MARGIN_UNITS
+        / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX)
+        * (imageWidth - 1);
+    const marginY = MIN_MAP_MARGIN_UNITS
+        / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY)
+        * (imageHeight - 1);
     const size = Math.min(
         imageWidth,
         imageHeight,
-        MIN_MAP_MARGIN * 2 + Math.max(maxX - minX, maxY - minY)
+        Math.max(maxX - minX + marginX * 2, maxY - minY + marginY * 2)
     );
     const centerX = (minX + maxX) / 2;
     const centerY = (minY + maxY) / 2;
@@ -108,56 +123,69 @@ function getMapCrop(points, imageWidth, imageHeight) {
     return { x, y, size };
 }
 
-function drawMarker(context, x, y) {
+function drawMarker(context, x, y, scale) {
     context.beginPath();
-    context.arc(x, y, 6, 0, Math.PI * 2);
+    context.arc(x, y, DOT_OUTER_RADIUS * scale, 0, Math.PI * 2);
     context.fillStyle = '#ffffff';
     context.fill();
     context.beginPath();
-    context.arc(x, y, 4, 0, Math.PI * 2);
+    context.arc(x, y, DOT_INNER_RADIUS * scale, 0, Math.PI * 2);
     context.fillStyle = '#ff2323';
     context.fill();
 }
 
 async function renderMap(locations) {
-    const map = await loadImage(fs.readFileSync(MAP_PATH));
+    const baseMap = await loadImage(fs.readFileSync(MAP_PATHS[BASE_MAP_SIZE]));
     const points = locations.map(location => ({
         location,
-        ...getMapPoint(map, location.coordinates)
+        ...getMapPoint(baseMap, location.coordinates)
     }));
-    const crop = getMapCrop(points, map.width, map.height);
-    const outputSize = Math.min(map.width, map.height);
+    const crop = getMapCrop(points, baseMap.width, baseMap.height);
+    const resolution = crop.size <= MAP_RESOLUTION_4096_THRESHOLD
+        ? 4096
+        : crop.size <= MAP_RESOLUTION_2048_THRESHOLD
+            ? 2048
+            : BASE_MAP_SIZE;
+    const map = resolution === BASE_MAP_SIZE
+        ? baseMap
+        : await loadImage(fs.readFileSync(MAP_PATHS[resolution]));
+    const outputSize = map.width;
+    const resolutionScale = outputSize / BASE_MAP_SIZE;
     const canvas = createCanvas(outputSize, outputSize);
     const context = canvas.getContext('2d');
 
     context.drawImage(
         map,
-        crop.x, crop.y, crop.size, crop.size,
+        crop.x * resolutionScale,
+        crop.y * resolutionScale,
+        crop.size * resolutionScale,
+        crop.size * resolutionScale,
         0, 0, canvas.width, canvas.height
     );
 
     for (const point of points) {
         const x = (point.x - crop.x) * canvas.width / crop.size;
         const y = (point.y - crop.y) * canvas.height / crop.size;
-        drawMarker(context, x, y);
+        drawMarker(context, x, y, resolutionScale);
 
-        if (points.length > 1) {
-            context.font = '20px sans-serif';
-            context.textBaseline = 'top';
-            const label = point.location.displayName;
-            const paddingX = 8;
-            const paddingY = 6;
-            const labelWidth = context.measureText(label).width;
-            const boxWidth = labelWidth + paddingX * 2;
-            const boxHeight = 28;
-            const boxX = Math.max(2, Math.min(canvas.width - boxWidth - 2, x - boxWidth / 2));
-            const boxY = Math.max(2, y - boxHeight - 4);
+        context.font = `${20 * resolutionScale}px sans-serif`;
+        context.textBaseline = 'top';
+        const label = point.location.displayName;
+        const paddingX = 8 * resolutionScale;
+        const paddingY = 6 * resolutionScale;
+        const labelWidth = context.measureText(label).width;
+        const boxWidth = labelWidth + paddingX * 2;
+        const boxHeight = 28 * resolutionScale;
+        const boxX = Math.max(
+            2 * resolutionScale,
+            Math.min(canvas.width - boxWidth - 2 * resolutionScale, x - boxWidth / 2)
+        );
+        const boxY = Math.max(2 * resolutionScale, y - boxHeight - 4 * resolutionScale);
 
-            context.fillStyle = 'rgba(0, 0, 0, 0.65)';
-            context.fillRect(boxX, boxY, boxWidth, boxHeight);
-            context.fillStyle = '#ffffff';
-            context.fillText(label, boxX + paddingX, boxY + paddingY);
-        }
+        context.fillStyle = 'rgba(0, 0, 0, 0.65)';
+        context.fillRect(boxX, boxY, boxWidth, boxHeight);
+        context.fillStyle = '#ffffff';
+        context.fillText(label, boxX + paddingX, boxY + paddingY);
     }
 
     return canvas.toBuffer('image/png');
@@ -262,7 +290,7 @@ async function handleInteraction(interaction) {
         });
     }
 
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    await interaction.deferUpdate();
     const updateMap = async () => {
         if (!session.active) return false;
 
@@ -290,9 +318,11 @@ async function handleInteraction(interaction) {
     try {
         const updated = await currentUpdate;
         if (!updated) {
-            return interaction.editReply({ content: 'This map session has expired. Run `/coords` again to create a new map.' });
+            return interaction.followUp({
+                content: 'This map session has expired. Run `/coords` again to create a new map.',
+                flags: MessageFlags.Ephemeral
+            });
         }
-        return interaction.editReply({ content: 'Your location has been added to the map.' });
     } finally {
         if (messageUpdateQueues.get(messageId) === currentUpdate) messageUpdateQueues.delete(messageId);
     }
