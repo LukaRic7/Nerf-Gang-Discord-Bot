@@ -86,7 +86,7 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { x: coordinates[0], y: coordinates[1], z: coordinates[2] };
+    return { z: coordinates[0], x: coordinates[1], y: coordinates[2] };
 }
 
 function isWithinMap(coordinates) {
@@ -262,7 +262,7 @@ async function handleInteraction(interaction) {
                 label: 'Paste your in-game coordinates',
                 component: new TextInputBuilder({
                     custom_id: 'coordinates',
-                    placeholder: '-332,058.608, 43,038.246, 343,701.275',
+                    placeholder: '343,701.275, -332,058.608, 43,038.246',
                     style: TextInputStyle.Short,
                     required: true
                 }).toJSON()
@@ -349,7 +349,7 @@ module.exports = {
             const embed = new EmbedBuilder()
                 .setColor(0xff0000)
                 .setTitle('Invalid coordinates')
-                .setDescription('Could not parse those coordinates. Paste X, Y, Z coordinates, for example: `-332,058.608, 43,038.246, 343,701.275`.');
+                .setDescription('Could not parse those coordinates. Paste Z, X, Y coordinates, for example: `343,701.275, -332,058.608, 43,038.246`.');
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
