@@ -24,6 +24,7 @@ const MAP_BOUNDS = {
 
 const MIN_MAP_MARGIN = 300;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
+const ALLOW_MULTIPLE_LOCATIONS_PER_USER = false;
 const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
 const COMPONENT_PREFIX = 'coords:';
 const mapSessions = new Map();
@@ -258,7 +259,8 @@ async function handleInteraction(interaction) {
     const updateMap = async () => {
         if (!session.active) return false;
 
-        session.locations.set(interaction.user.id, {
+        const locationKey = ALLOW_MULTIPLE_LOCATIONS_PER_USER ? interaction.id : interaction.user.id;
+        session.locations.set(locationKey, {
             displayName: getDisplayName(interaction),
             coordinates
         });
@@ -323,7 +325,8 @@ module.exports = {
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
-        const locations = new Map([[interaction.user.id, {
+        const locationKey = ALLOW_MULTIPLE_LOCATIONS_PER_USER ? interaction.id : interaction.user.id;
+        const locations = new Map([[locationKey, {
             displayName: getDisplayName(interaction),
             coordinates
         }]]);
