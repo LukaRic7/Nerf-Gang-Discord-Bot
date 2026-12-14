@@ -19,6 +19,7 @@
   "homepage": "https://github.com/LukaRic7/Nerf-Gang-Discord-Bot#readme",
   "description": "",
   "dependencies": {
+    "@napi-rs/canvas": "^0.1.80",
     "discord.js": "^14.28.1",
     "pngjs": "^7.0.0"
   }

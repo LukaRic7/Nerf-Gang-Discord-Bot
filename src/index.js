@@ -21,6 +21,30 @@ client.once('clientReady', async () => {
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
+    if (interaction.isButton() || interaction.isModalSubmit()) {
+        if (!interaction.customId.startsWith('coords:')) return;
+
+        const command = interaction.client.commands.get('coords');
+        if (!command?.handleInteraction) return;
+
+        try {
+            await command.handleInteraction(interaction);
+        } catch (error) {
+            console.error('[Commands] /coords component interaction failed:', error);
+            const response = {
+                content: 'The map could not be updated. Please try again later.',
+                embeds: [],
+                components: []
+            };
+            if (interaction.deferred || interaction.replied) {
+                await interaction.editReply(response);
+            } else {
+                await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+            }
+        }
+        return;
+    }
+
     if (!interaction.isChatInputCommand()) return;
 
     // Log the entire slash command used

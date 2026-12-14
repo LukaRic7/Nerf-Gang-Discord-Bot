@@ -1,13 +1,19 @@
 const {
     AttachmentBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
     EmbedBuilder,
     InteractionContextType,
+    ModalBuilder,
     MessageFlags,
-    SlashCommandBuilder
+    SlashCommandBuilder,
+    TextInputBuilder,
+    TextInputStyle
 } = require('discord.js');
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PNG } = require('pngjs');
 
 const MAP_BOUNDS = {
     minY: -607000,
@@ -15,6 +21,12 @@ const MAP_BOUNDS = {
     minX: -502000,
     maxX: 602000
 };
+
+const MIN_MAP_MARGIN = 300;
+const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
+const COMPONENT_PREFIX = 'coords:';
+const mapSessions = new Map();
+const messageUpdateQueues = new Map();
 
 function parseCoordinateNumber(value) {
     const match = value.trim().match(/^([+-]?)(\d[\d.,]*)$/);
@@ -64,28 +76,182 @@ function parseCoordinates(input) {
     return { x: coordinates[1], y: coordinates[0], z: coordinates[2] };
 }
 
-function markLocation(image, x, y) {
-    const pixelX = Math.round(x * image.width);
-    const pixelY = Math.round(y * image.height);
-    const outerRadius = 12;
-    const innerRadius = 8;
+function isWithinMap(coordinates) {
+    return coordinates.x >= MAP_BOUNDS.minX && coordinates.x <= MAP_BOUNDS.maxX
+        && coordinates.y >= MAP_BOUNDS.minY && coordinates.y <= MAP_BOUNDS.maxY;
+}
 
-    for (let offsetY = -outerRadius; offsetY <= outerRadius; offsetY++) {
-        for (let offsetX = -outerRadius; offsetX <= outerRadius; offsetX++) {
-            const distance = offsetX * offsetX + offsetY * offsetY;
-            if (distance > outerRadius * outerRadius) continue;
+function getMapPoint(image, coordinates) {
+    return {
+        x: (coordinates.x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX) * (image.width - 1),
+        y: (coordinates.y - MAP_BOUNDS.minY) / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY) * (image.height - 1)
+    };
+}
 
-            const targetX = pixelX + offsetX;
-            const targetY = pixelY + offsetY;
-            if (targetX < 0 || targetX >= image.width || targetY < 0 || targetY >= image.height) continue;
+function getCropAxis(points, axis, imageSize) {
+    const values = points.map(point => point[axis]);
+    const minimum = Math.min(...values);
+    const maximum = Math.max(...values);
+    const cropSize = Math.min(imageSize, Math.max(MIN_MAP_MARGIN * 2, maximum - minimum + MIN_MAP_MARGIN * 2));
+    const desiredStart = (minimum + maximum - cropSize) / 2;
+    const start = Math.max(0, Math.min(imageSize - cropSize, desiredStart));
 
-            const index = (image.width * targetY + targetX) * 4;
-            const isDot = distance <= innerRadius * innerRadius;
-            image.data[index] = isDot ? 255 : 255;
-            image.data[index + 1] = isDot ? 35 : 255;
-            image.data[index + 2] = isDot ? 35 : 255;
-            image.data[index + 3] = 255;
+    return { start, size: cropSize };
+}
+
+function drawMarker(context, x, y) {
+    context.beginPath();
+    context.arc(x, y, 6, 0, Math.PI * 2);
+    context.fillStyle = '#ffffff';
+    context.fill();
+    context.beginPath();
+    context.arc(x, y, 4, 0, Math.PI * 2);
+    context.fillStyle = '#ff2323';
+    context.fill();
+}
+
+async function renderMap(locations) {
+    const map = await loadImage(fs.readFileSync(MAP_PATH));
+    const points = locations.map(location => ({
+        location,
+        ...getMapPoint(map, location.coordinates)
+    }));
+    const cropX = getCropAxis(points, 'x', map.width);
+    const cropY = getCropAxis(points, 'y', map.height);
+    const canvas = createCanvas(map.width, map.height);
+    const context = canvas.getContext('2d');
+
+    context.drawImage(
+        map,
+        cropX.start, cropY.start, cropX.size, cropY.size,
+        0, 0, canvas.width, canvas.height
+    );
+
+    for (const point of points) {
+        const x = (point.x - cropX.start) * canvas.width / cropX.size;
+        const y = (point.y - cropY.start) * canvas.height / cropY.size;
+        drawMarker(context, x, y);
+
+        if (points.length > 1) {
+            context.font = '20px sans-serif';
+            context.textBaseline = 'top';
+            const label = point.location.displayName;
+            const paddingX = 6;
+            const paddingY = 4;
+            const labelWidth = context.measureText(label).width;
+            const boxWidth = labelWidth + paddingX * 2;
+            const boxHeight = 28;
+            const boxX = Math.max(2, Math.min(canvas.width - boxWidth - 2, x - boxWidth / 2));
+            const boxY = Math.max(2, y - boxHeight - 4);
+
+            context.fillStyle = 'rgba(0, 0, 0, 0.65)';
+            context.fillRect(boxX, boxY, boxWidth, boxHeight);
+            context.fillStyle = '#ffffff';
+            context.fillText(label, boxX + paddingX, boxY + paddingY);
         }
+    }
+
+    return canvas.toBuffer('image/png');
+}
+
+function createMapEmbed(locations) {
+    const description = locations
+        .slice(0, 30)
+        .map(({ displayName, coordinates }) => `${displayName}: X ${coordinates.x} | Y ${coordinates.y} | Z ${coordinates.z}`)
+        .join('\n');
+    const remainingCount = locations.length - Math.min(locations.length, 30);
+
+    return new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle('World map locations')
+        .setDescription(`${description}${remainingCount ? `\n…and ${remainingCount} more.` : ''}`)
+        .setImage('attachment://world-map.png');
+}
+
+function createComponents() {
+    return [
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId(`${COMPONENT_PREFIX}add`)
+                .setLabel('Add your coordinates')
+                .setStyle(ButtonStyle.Primary)
+        )
+    ];
+}
+
+function getDisplayName(interaction) {
+    return interaction.member?.displayName
+        || interaction.member?.nick
+        || interaction.user.globalName
+        || interaction.user.username;
+}
+
+function isValidLocationInput(input) {
+    const coordinates = parseCoordinates(input);
+    return coordinates && isWithinMap(coordinates) ? coordinates : null;
+}
+
+async function handleInteraction(interaction) {
+    if (interaction.isButton() && interaction.customId === `${COMPONENT_PREFIX}add`) {
+        const modal = new ModalBuilder()
+            .setCustomId(`${COMPONENT_PREFIX}submit:${interaction.message.id}`)
+            .setTitle('Add your map location')
+            .addComponents(
+                new ActionRowBuilder().addComponents(
+                    new TextInputBuilder()
+                        .setCustomId('coordinates')
+                        .setLabel('Paste your in-game coordinates')
+                        .setPlaceholder('-332,058.608, 343,701.275, 43,038.246')
+                        .setStyle(TextInputStyle.Short)
+                        .setRequired(true)
+                )
+            );
+        return interaction.showModal(modal);
+    }
+
+    if (!interaction.isModalSubmit() || !interaction.customId.startsWith(`${COMPONENT_PREFIX}submit:`)) return;
+
+    const messageId = interaction.customId.slice(`${COMPONENT_PREFIX}submit:`.length);
+    const session = mapSessions.get(messageId);
+    if (!session) {
+        return interaction.reply({
+            content: 'This map session is no longer available. Run `/coords` again to create a new map.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
+
+    const coordinates = isValidLocationInput(interaction.fields.getTextInputValue('coordinates'));
+    if (!coordinates) {
+        return interaction.reply({
+            content: 'Those coordinates are invalid or outside the world map. Please paste three valid in-game coordinates.',
+            flags: MessageFlags.Ephemeral
+        });
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const updateMap = async () => {
+        session.locations.set(interaction.user.id, {
+            displayName: getDisplayName(interaction),
+            coordinates
+        });
+        const locations = [...session.locations.values()];
+        const image = await renderMap(locations);
+        await interaction.message.edit({
+            embeds: [createMapEmbed(locations)],
+            files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
+            attachments: [],
+            components: createComponents()
+        });
+    };
+    const previousUpdate = messageUpdateQueues.get(messageId) || Promise.resolve();
+    const currentUpdate = previousUpdate.then(updateMap, updateMap);
+    messageUpdateQueues.set(messageId, currentUpdate);
+
+    try {
+        await currentUpdate;
+        return interaction.editReply({ content: 'Your location has been added to the map.' });
+    } finally {
+        if (messageUpdateQueues.get(messageId) === currentUpdate) messageUpdateQueues.delete(messageId);
     }
 }
 
@@ -115,10 +281,7 @@ module.exports = {
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
-        if (
-            coordinates.x < MAP_BOUNDS.minX || coordinates.x > MAP_BOUNDS.maxX
-            || coordinates.y < MAP_BOUNDS.minY || coordinates.y > MAP_BOUNDS.maxY
-        ) {
+        if (!isWithinMap(coordinates)) {
             const embed = new EmbedBuilder()
                 .setColor(0xff0000)
                 .setTitle('Coordinates outside the map')
@@ -126,21 +289,22 @@ module.exports = {
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
-        const mapPath = path.join(__dirname, '..', 'assets', 'world-map.png');
-        const image = PNG.sync.read(fs.readFileSync(mapPath));
-        const mapX = (coordinates.x - MAP_BOUNDS.minX) / (MAP_BOUNDS.maxX - MAP_BOUNDS.minX);
-        const mapY = (coordinates.y - MAP_BOUNDS.minY) / (MAP_BOUNDS.maxY - MAP_BOUNDS.minY);
-        markLocation(image, mapX, mapY);
+        const locations = new Map([[interaction.user.id, {
+            displayName: getDisplayName(interaction),
+            coordinates
+        }]]);
+        const image = await renderMap([...locations.values()]);
+        const message = await interaction.reply({
+            embeds: [createMapEmbed([...locations.values()])],
+            files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
+            components: createComponents(),
+            fetchReply: true
+        });
+        mapSessions.set(message.id, { locations });
+        return message;
+    },
 
-        const attachment = new AttachmentBuilder(PNG.sync.write(image), { name: 'world-map.png' });
-        const embed = new EmbedBuilder()
-            .setColor(0x3498db)
-            .setTitle('World map location')
-            .setDescription(`X: ${coordinates.x} | Y: ${coordinates.y} | Z: ${coordinates.z}`)
-            .setImage('attachment://world-map.png');
-
-        return interaction.reply({ embeds: [embed], files: [attachment] });
-    }
+    handleInteraction
 };
 
 module.exports.parseCoordinates = parseCoordinates;
