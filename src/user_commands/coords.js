@@ -5,6 +5,7 @@ const {
     ButtonStyle,
     EmbedBuilder,
     InteractionContextType,
+    LabelBuilder,
     ModalBuilder,
     MessageFlags,
     SlashCommandBuilder,
@@ -26,8 +27,8 @@ const MIN_MAP_MARGIN_UNITS = 100000;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
 const ALLOW_MULTIPLE_LOCATIONS_PER_USER = true;
 const BASE_MAP_SIZE = 1024;
-const DOT_OUTER_RADIUS = 6;
-const DOT_INNER_RADIUS = 4;
+const DOT_OUTER_RADIUS = 10;
+const DOT_INNER_RADIUS = 8;
 const MAP_RESOLUTION_2048_THRESHOLD = 768;
 const MAP_RESOLUTION_4096_THRESHOLD = 512;
 const MAP_PATHS = {
@@ -200,20 +201,18 @@ function createMapEmbed(locations) {
 
     return new EmbedBuilder()
         .setColor(0x3498db)
-        .setTitle('World map locations')
+        .setTitle('World Map Locations')
         .setDescription(`${description}${remainingCount ? `\n…and ${remainingCount} more.` : ''}`)
         .setImage('attachment://world-map.png');
 }
 
 function createComponents() {
-    return [
-        new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setCustomId(`${COMPONENT_PREFIX}add`)
-                .setLabel('Add Your Coordinates')
-                .setStyle(ButtonStyle.Primary)
-        )
-    ];
+    const button = new ButtonBuilder({
+        custom_id: `${COMPONENT_PREFIX}add`,
+        label: 'Add Your Coordinates',
+        style: ButtonStyle.Primary
+    });
+    return [new ActionRowBuilder({ components: [button.toJSON()] })];
 }
 
 function getDisplayName(interaction) {
@@ -258,16 +257,15 @@ async function handleInteraction(interaction) {
         const modal = new ModalBuilder()
             .setCustomId(`${COMPONENT_PREFIX}submit:${interaction.message.id}`)
             .setTitle('Add your map location')
-            .addComponents(
-                new ActionRowBuilder().addComponents(
-                    new TextInputBuilder()
-                        .setCustomId('coordinates')
-                        .setLabel('Paste your in-game coordinates')
-                        .setPlaceholder('-332,058.608, 343,701.275, 43,038.246')
-                        .setStyle(TextInputStyle.Short)
-                        .setRequired(true)
-                )
-            );
+            .addLabelComponents(new LabelBuilder({
+                label: 'Paste your in-game coordinates',
+                component: new TextInputBuilder({
+                    custom_id: 'coordinates',
+                    placeholder: '-332,058.608, 343,701.275, 43,038.246',
+                    style: TextInputStyle.Short,
+                    required: true
+                }).toJSON()
+            }));
         return interaction.showModal(modal);
     }
 
@@ -362,17 +360,17 @@ module.exports = {
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
+        await interaction.deferReply();
         const locationKey = ALLOW_MULTIPLE_LOCATIONS_PER_USER ? interaction.id : interaction.user.id;
         const locations = new Map([[locationKey, {
             displayName: getDisplayName(interaction),
             coordinates
         }]]);
         const image = await renderMap([...locations.values()]);
-        const message = await interaction.reply({
+        const message = await interaction.editReply({
             embeds: [createMapEmbed([...locations.values()])],
             files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
-            components: createComponents(),
-            fetchReply: true
+            components: createComponents()
         });
         const session = { locations, message, active: true };
         mapSessions.set(message.id, session);

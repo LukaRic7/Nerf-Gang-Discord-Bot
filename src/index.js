@@ -74,7 +74,7 @@ client.on('interactionCreate', async (interaction) => {
 
         if (interaction.deferred || interaction.replied) {
             await interaction.editReply({
-                embeds: replyEmbeds, components: [], flags: MessageFlags.Ephemeral
+                embeds: replyEmbeds, components: []
             });
         } else {
             await interaction.reply({ embeds: replyEmbeds, flags: MessageFlags.Ephemeral });
