@@ -22,7 +22,7 @@ const MAP_BOUNDS = {
     maxX: 602000
 };
 
-const MIN_MAP_MARGIN = 300;
+const MIN_MAP_MARGIN = 150;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
 const ALLOW_MULTIPLE_LOCATIONS_PER_USER = true;
 const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
@@ -90,15 +90,22 @@ function getMapPoint(image, coordinates) {
     };
 }
 
-function getCropAxis(points, axis, imageSize) {
-    const values = points.map(point => point[axis]);
-    const minimum = Math.min(...values);
-    const maximum = Math.max(...values);
-    const cropSize = Math.min(imageSize, Math.max(MIN_MAP_MARGIN * 2, maximum - minimum + MIN_MAP_MARGIN * 2));
-    const desiredStart = (minimum + maximum - cropSize) / 2;
-    const start = Math.max(0, Math.min(imageSize - cropSize, desiredStart));
+function getMapCrop(points, imageWidth, imageHeight) {
+    const minX = Math.min(...points.map(point => point.x));
+    const maxX = Math.max(...points.map(point => point.x));
+    const minY = Math.min(...points.map(point => point.y));
+    const maxY = Math.max(...points.map(point => point.y));
+    const size = Math.min(
+        imageWidth,
+        imageHeight,
+        MIN_MAP_MARGIN * 2 + Math.max(maxX - minX, maxY - minY)
+    );
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const x = Math.max(0, Math.min(imageWidth - size, centerX - size / 2));
+    const y = Math.max(0, Math.min(imageHeight - size, centerY - size / 2));
 
-    return { start, size: cropSize };
+    return { x, y, size };
 }
 
 function drawMarker(context, x, y) {
@@ -118,20 +125,20 @@ async function renderMap(locations) {
         location,
         ...getMapPoint(map, location.coordinates)
     }));
-    const cropX = getCropAxis(points, 'x', map.width);
-    const cropY = getCropAxis(points, 'y', map.height);
-    const canvas = createCanvas(map.width, map.height);
+    const crop = getMapCrop(points, map.width, map.height);
+    const outputSize = Math.min(map.width, map.height);
+    const canvas = createCanvas(outputSize, outputSize);
     const context = canvas.getContext('2d');
 
     context.drawImage(
         map,
-        cropX.start, cropY.start, cropX.size, cropY.size,
+        crop.x, crop.y, crop.size, crop.size,
         0, 0, canvas.width, canvas.height
     );
 
     for (const point of points) {
-        const x = (point.x - cropX.start) * canvas.width / cropX.size;
-        const y = (point.y - cropY.start) * canvas.height / cropY.size;
+        const x = (point.x - crop.x) * canvas.width / crop.size;
+        const y = (point.y - crop.y) * canvas.height / crop.size;
         drawMarker(context, x, y);
 
         if (points.length > 1) {
@@ -175,7 +182,7 @@ function createComponents() {
         new ActionRowBuilder().addComponents(
             new ButtonBuilder()
                 .setCustomId(`${COMPONENT_PREFIX}add`)
-                .setLabel('Add your coordinates')
+                .setLabel('Add Your Coordinates')
                 .setStyle(ButtonStyle.Primary)
         )
     ];
