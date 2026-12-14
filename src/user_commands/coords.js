@@ -23,6 +23,7 @@ const MAP_BOUNDS = {
 };
 
 const MIN_MAP_MARGIN = 300;
+const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
 const MAP_PATH = path.join(__dirname, '..', 'assets', 'world-map.png');
 const COMPONENT_PREFIX = 'coords:';
 const mapSessions = new Map();
@@ -73,7 +74,7 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { x: coordinates[1], y: coordinates[0], z: coordinates[2] };
+    return { x: coordinates[0], z: coordinates[1], y: coordinates[2] };
 }
 
 function isWithinMap(coordinates) {
@@ -136,8 +137,8 @@ async function renderMap(locations) {
             context.font = '20px sans-serif';
             context.textBaseline = 'top';
             const label = point.location.displayName;
-            const paddingX = 6;
-            const paddingY = 4;
+            const paddingX = 8;
+            const paddingY = 6;
             const labelWidth = context.measureText(label).width;
             const boxWidth = labelWidth + paddingX * 2;
             const boxHeight = 28;
@@ -157,7 +158,7 @@ async function renderMap(locations) {
 function createMapEmbed(locations) {
     const description = locations
         .slice(0, 30)
-        .map(({ displayName, coordinates }) => `${displayName}: X ${coordinates.x} | Y ${coordinates.y} | Z ${coordinates.z}`)
+        .map(({ displayName, coordinates }) => `${displayName}: \`${coordinates.x}, ${coordinates.z}\``)
         .join('\n');
     const remainingCount = locations.length - Math.min(locations.length, 30);
 
@@ -191,8 +192,33 @@ function isValidLocationInput(input) {
     return coordinates && isWithinMap(coordinates) ? coordinates : null;
 }
 
+async function expireMapSession(messageId) {
+    const session = mapSessions.get(messageId);
+    if (!session) return;
+
+    session.active = false;
+    mapSessions.delete(messageId);
+    const removeButton = () => session.message.edit({ components: [] });
+    const previousUpdate = messageUpdateQueues.get(messageId) || Promise.resolve();
+    const expiryUpdate = previousUpdate.then(removeButton, removeButton);
+    messageUpdateQueues.set(messageId, expiryUpdate);
+
+    try {
+        await expiryUpdate;
+    } finally {
+        if (messageUpdateQueues.get(messageId) === expiryUpdate) messageUpdateQueues.delete(messageId);
+    }
+}
+
 async function handleInteraction(interaction) {
     if (interaction.isButton() && interaction.customId === `${COMPONENT_PREFIX}add`) {
+        if (!mapSessions.get(interaction.message.id)?.active) {
+            return interaction.reply({
+                content: 'This map session has expired. Run `/coords` again to create a new map.',
+                flags: MessageFlags.Ephemeral
+            });
+        }
+
         const modal = new ModalBuilder()
             .setCustomId(`${COMPONENT_PREFIX}submit:${interaction.message.id}`)
             .setTitle('Add your map location')
@@ -213,7 +239,7 @@ async function handleInteraction(interaction) {
 
     const messageId = interaction.customId.slice(`${COMPONENT_PREFIX}submit:`.length);
     const session = mapSessions.get(messageId);
-    if (!session) {
+    if (!session?.active) {
         return interaction.reply({
             content: 'This map session is no longer available. Run `/coords` again to create a new map.',
             flags: MessageFlags.Ephemeral
@@ -230,25 +256,33 @@ async function handleInteraction(interaction) {
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const updateMap = async () => {
+        if (!session.active) return false;
+
         session.locations.set(interaction.user.id, {
             displayName: getDisplayName(interaction),
             coordinates
         });
         const locations = [...session.locations.values()];
         const image = await renderMap(locations);
-        await interaction.message.edit({
+        if (!session.active) return false;
+
+        await session.message.edit({
             embeds: [createMapEmbed(locations)],
             files: [new AttachmentBuilder(image, { name: 'world-map.png' })],
             attachments: [],
             components: createComponents()
         });
+        return true;
     };
     const previousUpdate = messageUpdateQueues.get(messageId) || Promise.resolve();
     const currentUpdate = previousUpdate.then(updateMap, updateMap);
     messageUpdateQueues.set(messageId, currentUpdate);
 
     try {
-        await currentUpdate;
+        const updated = await currentUpdate;
+        if (!updated) {
+            return interaction.editReply({ content: 'This map session has expired. Run `/coords` again to create a new map.' });
+        }
         return interaction.editReply({ content: 'Your location has been added to the map.' });
     } finally {
         if (messageUpdateQueues.get(messageId) === currentUpdate) messageUpdateQueues.delete(messageId);
@@ -300,7 +334,14 @@ module.exports = {
             components: createComponents(),
             fetchReply: true
         });
-        mapSessions.set(message.id, { locations });
+        const session = { locations, message, active: true };
+        mapSessions.set(message.id, session);
+        const expiryTimer = setTimeout(() => {
+            expireMapSession(message.id).catch(error => {
+                console.error(`[Commands] Failed to expire /coords map ${message.id}:`, error);
+            });
+        }, BUTTON_LIFETIME_MS);
+        expiryTimer.unref();
         return message;
     },
 
@@ -308,3 +349,4 @@ module.exports = {
 };
 
 module.exports.parseCoordinates = parseCoordinates;
+module.exports.expireMapSession = expireMapSession;
