@@ -86,7 +86,7 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { z: coordinates[0], x: coordinates[1], y: coordinates[2] };
+    return { z: coordinates[1], x: coordinates[0], y: coordinates[2] };
 }
 
 function isWithinMap(coordinates) {
