@@ -25,7 +25,7 @@ const MAP_BOUNDS = {
 
 const MIN_MAP_MARGIN_UNITS = 100000;
 const BUTTON_LIFETIME_MS = 10 * 60 * 1000;
-const ALLOW_MULTIPLE_LOCATIONS_PER_USER = false;
+const ALLOW_MULTIPLE_LOCATIONS_PER_USER = true;
 const BASE_MAP_SIZE = 1024;
 const DOT_OUTER_RADIUS = 10;
 const DOT_INNER_RADIUS = 8;
@@ -86,7 +86,7 @@ function parseCoordinates(input) {
     const coordinates = parts.map(parseCoordinateNumber);
     if (coordinates.some(coordinate => coordinate === null)) return null;
 
-    return { x: coordinates[0], z: coordinates[1], y: coordinates[2] };
+    return { x: coordinates[0], y: coordinates[1], z: coordinates[2] };
 }
 
 function isWithinMap(coordinates) {
@@ -196,7 +196,7 @@ async function renderMap(locations) {
 function createMapEmbed(locations) {
     const description = locations
         .slice(0, 30)
-        .map(({ displayName, coordinates }) => `${displayName}: \`${coordinates.x}, ${coordinates.z}\``)
+        .map(({ displayName, coordinates }) => `${displayName}: \`${coordinates.x}, ${coordinates.y}\``)
         .join('\n');
     const remainingCount = locations.length - Math.min(locations.length, 30);
 
@@ -262,7 +262,7 @@ async function handleInteraction(interaction) {
                 label: 'Paste your in-game coordinates',
                 component: new TextInputBuilder({
                     custom_id: 'coordinates',
-                    placeholder: '-332,058.608, 343,701.275, 43,038.246',
+                    placeholder: '-332,058.608, 43,038.246, 343,701.275',
                     style: TextInputStyle.Short,
                     required: true
                 }).toJSON()
@@ -349,7 +349,7 @@ module.exports = {
             const embed = new EmbedBuilder()
                 .setColor(0xff0000)
                 .setTitle('Invalid coordinates')
-                .setDescription('Could not parse those coordinates. Paste three coordinates, for example: `-332,058.608, 343,701.275, 43,038.246`.');
+                .setDescription('Could not parse those coordinates. Paste X, Y, Z coordinates, for example: `-332,058.608, 43,038.246, 343,701.275`.');
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 
