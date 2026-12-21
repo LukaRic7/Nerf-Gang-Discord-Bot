@@ -136,6 +136,159 @@ function drawMarker(context, x, y, scale) {
     context.fill();
 }
 
+function createCoordinateClusters(locations) {
+    const parents = locations.map((_, index) => index);
+    const find = index => {
+        while (parents[index] !== index) {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        return index;
+    };
+    const union = (left, right) => {
+        const leftRoot = find(left);
+        const rightRoot = find(right);
+        if (leftRoot !== rightRoot) parents[rightRoot] = leftRoot;
+    };
+
+    for (let left = 0; left < locations.length; left++) {
+        for (let right = left + 1; right < locations.length; right++) {
+            const leftCoordinates = locations[left].coordinates;
+            const rightCoordinates = locations[right].coordinates;
+            const distanceUnits = Math.hypot(
+                rightCoordinates.x - leftCoordinates.x,
+                rightCoordinates.z - leftCoordinates.z
+            );
+            if (distanceUnits < 10000) union(left, right);
+        }
+    }
+
+    const groupedIndexes = new Map();
+    for (let index = 0; index < locations.length; index++) {
+        const root = find(index);
+        if (!groupedIndexes.has(root)) groupedIndexes.set(root, []);
+        groupedIndexes.get(root).push(index);
+    }
+
+    return [...groupedIndexes.values()].map(locationIndexes => {
+        const groupedLocations = locationIndexes.map(index => locations[index].coordinates);
+        return {
+            locationIndexes,
+            representative: {
+                x: groupedLocations.reduce((sum, coordinates) => sum + coordinates.x, 0) / groupedLocations.length,
+                z: groupedLocations.reduce((sum, coordinates) => sum + coordinates.z, 0) / groupedLocations.length
+            }
+        };
+    });
+}
+
+function getDistanceKilometers(left, right) {
+    const distanceUnits = Math.hypot(
+        right.x - left.x,
+        right.z - left.z
+    );
+    return distanceUnits / 100000;
+}
+
+function getReadableTextColor(context, x, y, width, height) {
+    const sampleX = Math.max(0, Math.min(context.canvas.width - 1, Math.floor(x)));
+    const sampleY = Math.max(0, Math.min(context.canvas.height - 1, Math.floor(y)));
+    const sampleWidth = Math.max(1, Math.min(context.canvas.width - sampleX, Math.floor(width)));
+    const sampleHeight = Math.max(1, Math.min(context.canvas.height - sampleY, Math.floor(height)));
+    const pixels = context.getImageData(sampleX, sampleY, sampleWidth, sampleHeight).data;
+    let luminance = 0;
+    let count = 0;
+
+    for (let index = 0; index < pixels.length; index += 4) {
+        luminance += (0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2]);
+        count++;
+    }
+
+    return count && luminance / count > 145 ? '#101010' : '#ffffff';
+}
+
+function drawDistanceLines(context, clusters, points, crop, outputSize, resolutionScale) {
+    const basePoints = clusters.map(cluster => {
+        const clusterPoints = cluster.locationIndexes.map(index => points[index]);
+        const point = {
+            x: clusterPoints.reduce((sum, clusterPoint) => sum + clusterPoint.x, 0) / clusterPoints.length,
+            y: clusterPoints.reduce((sum, clusterPoint) => sum + clusterPoint.y, 0) / clusterPoints.length
+        };
+        return {
+            x: (point.x - crop.x) * outputSize / crop.size,
+            y: (point.y - crop.y) * outputSize / crop.size,
+            representative: cluster.representative
+        };
+    });
+
+    for (let left = 0; left < basePoints.length; left++) {
+        for (let right = left + 1; right < basePoints.length; right++) {
+            const start = basePoints[left];
+            const end = basePoints[right];
+            let deltaX = end.x - start.x;
+            let deltaY = end.y - start.y;
+            const length = Math.hypot(deltaX, deltaY);
+            if (length < 1) continue;
+
+            const unitX = deltaX / length;
+            const unitY = deltaY / length;
+            const margin = (DOT_OUTER_RADIUS + 3) * resolutionScale;
+            const startX = start.x + unitX * margin;
+            const startY = start.y + unitY * margin;
+            const endX = end.x - unitX * margin;
+            const endY = end.y - unitY * margin;
+
+            context.save();
+            context.beginPath();
+            context.moveTo(startX, startY);
+            context.lineTo(endX, endY);
+            context.strokeStyle = 'rgba(20, 20, 20, 0.58)';
+            context.lineWidth = 3 * resolutionScale;
+            context.setLineDash([10 * resolutionScale, 7 * resolutionScale]);
+            context.stroke();
+            context.restore();
+
+            const distanceText = `${getDistanceKilometers(
+                start.representative,
+                end.representative
+            ).toFixed(1)} km`;
+            context.save();
+            context.font = `700 ${18 * resolutionScale}px sans-serif`;
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            const textWidth = context.measureText(distanceText).width;
+            const paddingX = 5 * resolutionScale;
+            const paddingY = 3 * resolutionScale;
+            const boxWidth = textWidth + paddingX * 2;
+            const boxHeight = 24 * resolutionScale;
+            const midpointX = (startX + endX) / 2;
+            const midpointY = (startY + endY) / 2;
+            let normalX = -unitY;
+            let normalY = unitX;
+            const labelOffset = 14 * resolutionScale;
+            const boxCenterX = midpointX + normalX * labelOffset;
+            const boxCenterY = midpointY + normalY * labelOffset;
+
+            let angle = Math.atan2(deltaY, deltaX);
+            if (angle > Math.PI / 2) angle -= Math.PI;
+            if (angle < -Math.PI / 2) angle += Math.PI;
+            context.translate(boxCenterX, boxCenterY);
+            context.rotate(angle);
+            context.fillStyle = 'rgba(20, 20, 20, 0.78)';
+            context.fillRect(-boxWidth / 2, -boxHeight / 2, boxWidth, boxHeight);
+            context.fillStyle = getReadableTextColor(
+                context,
+                boxCenterX - boxWidth / 2,
+                boxCenterY - boxHeight / 2,
+                boxWidth,
+                boxHeight
+            );
+            context.fillText(distanceText, 0, 0);
+            context.restore();
+        }
+    }
+}
+
 async function renderMap(locations) {
     const baseMap = await loadImage(fs.readFileSync(MAP_PATHS[BASE_MAP_SIZE]));
     const points = locations.map(location => ({
@@ -164,6 +317,11 @@ async function renderMap(locations) {
         crop.size * resolutionScale,
         0, 0, canvas.width, canvas.height
     );
+
+    const clusters = createCoordinateClusters(locations);
+    if (clusters.length > 1) {
+        drawDistanceLines(context, clusters, points, crop, canvas.width, resolutionScale);
+    }
 
     for (const point of points) {
         const x = (point.x - crop.x) * canvas.width / crop.size;
@@ -389,3 +547,5 @@ module.exports = {
 
 module.exports.parseCoordinates = parseCoordinates;
 module.exports.expireMapSession = expireMapSession;
+module.exports.renderMap = renderMap;
+module.exports.createCoordinateClusters = createCoordinateClusters;
