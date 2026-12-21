@@ -29,6 +29,8 @@ const ALLOW_MULTIPLE_LOCATIONS_PER_USER = false;
 const BASE_MAP_SIZE = 1024;
 const DOT_OUTER_RADIUS = 10;
 const DOT_INNER_RADIUS = 8;
+const PLAYER_NAME_FONT_SIZE = 20;
+const DISTANCE_TAG_FONT_SIZE = 22;
 const MAP_RESOLUTION_2048_THRESHOLD = 768;
 const MAP_RESOLUTION_4096_THRESHOLD = 512;
 const MAP_IMAGE_NAME = 'world-map.jpg';
@@ -253,7 +255,7 @@ function drawDistanceLines(context, clusters, points, crop, outputSize, resoluti
                 end.representative
             ).toFixed(1)} km`;
             context.save();
-            context.font = `700 ${18 * resolutionScale}px sans-serif`;
+            context.font = `700 ${DISTANCE_TAG_FONT_SIZE * resolutionScale}px sans-serif`;
             context.textAlign = 'center';
             context.textBaseline = 'middle';
             const textWidth = context.measureText(distanceText).width;
@@ -328,7 +330,7 @@ async function renderMap(locations) {
         const y = (point.y - crop.y) * canvas.height / crop.size;
         drawMarker(context, x, y, resolutionScale);
 
-        context.font = `${20 * resolutionScale}px sans-serif`;
+        context.font = `${PLAYER_NAME_FONT_SIZE * resolutionScale}px sans-serif`;
         context.textBaseline = 'top';
         const label = point.location.displayName;
         const paddingX = 8 * resolutionScale;
