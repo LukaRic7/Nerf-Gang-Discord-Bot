@@ -4,8 +4,7 @@ const sqlite3 = require('sqlite3');
 const {
     Client,
     EmbedBuilder,
-    GatewayIntentBits,
-    Partials
+    GatewayIntentBits
 } = require('discord.js');
 
 const DEFAULT_GUILD_ID = '1578459431048581170';
@@ -252,10 +251,8 @@ async function publish(mode, messageId) {
 
     const client = new Client({
         intents: [
-            GatewayIntentBits.Guilds,
-            GatewayIntentBits.GuildMembers
-        ],
-        partials: [Partials.Channel]
+            GatewayIntentBits.Guilds
+        ]
     });
 
     try {
