@@ -11,6 +11,7 @@ const DEFAULT_GUILD_ID = '1578459431048581170';
 const DEFAULT_CHANNEL_ID = '1584891597269499926';
 const DEFAULT_LIMIT = 10;
 const UPDATE_INTERVAL_MS = 2 * 60 * 60 * 1000;
+const guildMemberCache = new Map();
 
 const LEADERBOARDS = {
     kills: {
@@ -25,7 +26,7 @@ const LEADERBOARDS = {
     },
     nesting: {
         title: 'Nesting Leaderboard',
-        emoji: '🥚',
+        emoji: '🪹',
         color: 0x82c91e,
         fields: [
             { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'nest points' },
@@ -45,7 +46,7 @@ const LEADERBOARDS = {
     },
     wealth: {
         title: 'Wealth Leaderboard',
-        emoji: '🦴',
+        emoji: '💰',
         color: 0xf59f00,
         fields: [
             { name: 'Bones', valueKey: 'bones', rankKey: 'bones_rank', unit: 'bones' },
@@ -181,13 +182,24 @@ function escapeMarkdown(value) {
     return String(value).replace(/([*_~`|])/g, '\\$1');
 }
 
-async function resolveMembers(guild, rows) {
-    const members = await guild.members.fetch();
-    const memberCache = new Map();
-    for (const member of members.values()) memberCache.set(String(member.id).trim(), member);
-
-    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
+async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
     const linked = new Map();
+    const uniqueDiscordIds = [];
+
+    for (const row of rows) {
+        const discordId = String(row.resolved_discord_id || '').trim();
+        if (discordId && !memberCache.has(discordId)) uniqueDiscordIds.push(discordId);
+    }
+
+    for (const discordId of uniqueDiscordIds) {
+        try {
+            const member = await guild.members.fetch(discordId);
+            memberCache.set(discordId, member);
+        } catch (error) {
+            memberCache.set(discordId, null);
+        }
+    }
+
     for (const row of rows) {
         const discordId = String(row.resolved_discord_id || '').trim();
         const member = memberCache.get(discordId);
@@ -196,7 +208,8 @@ async function resolveMembers(guild, rows) {
             || row.discord_name || row.steam_name;
         linked.set(discordId, { ...row, name });
     }
-    console.log(`[Leaderboard] Guild ${guild.id}: ${members.size} members; ${linked.size} linked server players`);
+
+    console.log(`[Leaderboard] Guild ${guild.id}: checked ${uniqueDiscordIds.length} Discord IDs; ${linked.size} linked server players`);
     return linked;
 }
 
@@ -222,9 +235,9 @@ function rankRows(memberMap, valueKey, rankKey) {
         .slice(0, limit);
 }
 
-async function createLeaderboardEmbed(guild, leaderboard, name) {
+async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = guildMemberCache) {
     const config = LEADERBOARDS[name];
-    const memberMap = await resolveMembers(guild, leaderboard.rows);
+    const memberMap = await resolveMembers(guild, leaderboard.rows, memberCache);
     const fields = config.fields.map(field => ({
         name: field.name,
         value: formatRows(rankRows(memberMap, field.valueKey, field.rankKey), field),
