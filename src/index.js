@@ -4,9 +4,9 @@ const path = require('path');
  
 const CommandDeployer = require('./utils/deploy_commands.js');
 const {
-    publishWithClient,
-    readStoredMessageId
-} = require('./scripts/publish_kills_leaderboard.js');
+    publishAllWithClient,
+    UPDATE_INTERVAL_MS
+} = require('./scripts/publish_leaderboards.js');
 
 // Create the client instance
 const client = new Client({
@@ -27,13 +27,23 @@ for (const filePath of fs.readdirSync(path.join(__dirname, "user_commands"))) {
 client.once('clientReady', async () => {
     console.log(`[Bot] Logged in as: "${client.user.tag}"`);
 
-    try {
-        const messageId = readStoredMessageId();
-        await publishWithClient(client, messageId ? 'edit' : 'send', messageId);
-    } catch (error) {
-        console.error('[Leaderboard] Failed to publish on startup:', error);
-    }
+    await refreshLeaderboards();
+    const refreshTimer = setInterval(refreshLeaderboards, UPDATE_INTERVAL_MS);
+    refreshTimer.unref?.();
 });
+
+let leaderboardRefreshRunning = false;
+async function refreshLeaderboards() {
+    if (leaderboardRefreshRunning) return;
+    leaderboardRefreshRunning = true;
+    try {
+        await publishAllWithClient(client);
+    } catch (error) {
+        console.error('[Leaderboard] Failed to publish:', error);
+    } finally {
+        leaderboardRefreshRunning = false;
+    }
+}
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {

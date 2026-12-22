@@ -5,8 +5,8 @@
   "scripts": {
     "test": "node --test",
     "start": "node src/index.js",
-    "leaderboard:send": "node src/scripts/publish_kills_leaderboard.js send",
-    "leaderboard:edit": "node src/scripts/publish_kills_leaderboard.js edit"
+    "leaderboard:send": "node src/scripts/publish_leaderboards.js all",
+    "leaderboard:edit": "node src/scripts/publish_leaderboards.js all"
   },
   "repository": {
     "type": "git",
