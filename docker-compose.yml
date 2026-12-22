@@ -12,6 +12,12 @@ services:
       - DISCORD_TOKEN=${DISCORD_TOKEN}
       - APPLICATION_ID=${APPLICATION_ID}
       - PUBLIC_KEY=${PUBLIC_KEY}
+      - GUILD_ID=${GUILD_ID:-1578459431048581170}
+      - CHANNEL_ID=${CHANNEL_ID:-1584891597269499926}
+      - DATABASE_PATH=/app/data/database.db
+      - KILLS_LEADERBOARD_MESSAGE_ID=${KILLS_LEADERBOARD_MESSAGE_ID:-}
+    volumes:
+      - /home/nerfrecords/data:/app/data
     networks:
       - bot-net
 

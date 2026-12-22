@@ -3,9 +3,18 @@ const fs = require('node:fs');
 const path = require('path');
  
 const CommandDeployer = require('./utils/deploy_commands.js');
+const {
+    publishWithClient,
+    readStoredMessageId
+} = require('./scripts/publish_kills_leaderboard.js');
 
 // Create the client instance
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMembers
+    ]
+});
 
 // Load commands into a collection
 client.commands = new Collection();
@@ -17,6 +26,13 @@ for (const filePath of fs.readdirSync(path.join(__dirname, "user_commands"))) {
 // Log when the client is ready
 client.once('clientReady', async () => {
     console.log(`[Bot] Logged in as: "${client.user.tag}"`);
+
+    try {
+        const messageId = readStoredMessageId();
+        await publishWithClient(client, messageId ? 'edit' : 'send', messageId);
+    } catch (error) {
+        console.error('[Leaderboard] Failed to publish on startup:', error);
+    }
 });
 
 // Handle bot interactions
