@@ -23,27 +23,34 @@ for (const filePath of fs.readdirSync(path.join(__dirname, "user_commands"))) {
 	client.commands.set(command.data.name, command);
 }
 
-// Log when the client is ready
-client.once('clientReady', async () => {
-    console.log(`[Bot] Logged in as: "${client.user.tag}"`);
-
-    await refreshLeaderboards();
-    const refreshTimer = setInterval(refreshLeaderboards, UPDATE_INTERVAL_MS);
-    refreshTimer.unref?.();
-});
-
 let leaderboardRefreshRunning = false;
+let leaderboardRefreshStarted = false;
 async function refreshLeaderboards() {
     if (leaderboardRefreshRunning) return;
     leaderboardRefreshRunning = true;
+    console.log('[Leaderboard] Starting refresh...');
     try {
         await publishAllWithClient(client);
+        console.log('[Leaderboard] Refresh completed.');
     } catch (error) {
         console.error('[Leaderboard] Failed to publish:', error);
     } finally {
         leaderboardRefreshRunning = false;
     }
 }
+
+async function startLeaderboardRefresh() {
+    if (leaderboardRefreshStarted) return;
+    leaderboardRefreshStarted = true;
+    console.log(`[Bot] Logged in as: "${client.user.tag}"`);
+    await refreshLeaderboards();
+    const refreshTimer = setInterval(refreshLeaderboards, UPDATE_INTERVAL_MS);
+    refreshTimer.unref?.();
+}
+
+// Support the current event name and the legacy ready alias.
+client.once('clientReady', startLeaderboardRefresh);
+client.once('ready', startLeaderboardRefresh);
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {

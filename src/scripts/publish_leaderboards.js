@@ -235,9 +235,35 @@ function rankRows(memberMap, valueKey, rankKey) {
         .slice(0, limit);
 }
 
+function getCandidateRows(rows, fields) {
+    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
+    const seen = new Set();
+    const candidates = [];
+
+    for (const field of fields) {
+        const ranked = [...rows].sort((left, right) => {
+            const valueDifference = Number(right[field.valueKey] || 0) - Number(left[field.valueKey] || 0);
+            if (valueDifference !== 0) return valueDifference;
+            return Number(left[field.rankKey] || Number.MAX_SAFE_INTEGER)
+                - Number(right[field.rankKey] || Number.MAX_SAFE_INTEGER);
+        }).slice(0, limit);
+
+        for (const row of ranked) {
+            const discordId = String(row.resolved_discord_id || '').trim();
+            if (discordId && !seen.has(discordId)) {
+                seen.add(discordId);
+                candidates.push(row);
+            }
+        }
+    }
+
+    return candidates;
+}
+
 async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = guildMemberCache) {
     const config = LEADERBOARDS[name];
-    const memberMap = await resolveMembers(guild, leaderboard.rows, memberCache);
+    const candidates = getCandidateRows(leaderboard.rows, config.fields);
+    const memberMap = await resolveMembers(guild, candidates, memberCache);
     const fields = config.fields.map(field => ({
         name: field.name,
         value: formatRows(rankRows(memberMap, field.valueKey, field.rankKey), field),
