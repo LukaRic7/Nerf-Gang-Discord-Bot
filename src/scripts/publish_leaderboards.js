@@ -17,7 +17,7 @@ const LEADERBOARDS = {
     kills: {
         title: 'Kills Leaderboard',
         emoji: '🔪',
-        color: 6648575,
+        color: 0xff0000,
         fields: [
             { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', unit: 'kills' },
             { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', unit: 'kills' }
@@ -138,11 +138,11 @@ async function readLeaderboards() {
 
         const rows = await all(database, `
             SELECT l.*,
-                   COALESCE(NULLIF(l.discord_id, ''), p.discord_id) AS resolved_discord_id,
+                   COALESCE(NULLIF(p.discord_id, ''), NULLIF(l.discord_id, '')) AS resolved_discord_id,
                    p.discord_name, p.steam_name
             FROM leaderboard l
             JOIN players p ON p.steam_id = l.steam_id
-            WHERE COALESCE(NULLIF(l.discord_id, ''), p.discord_id) IS NOT NULL
+            WHERE COALESCE(NULLIF(p.discord_id, ''), NULLIF(l.discord_id, '')) IS NOT NULL
             ORDER BY l.kills DESC
         `);
 
@@ -195,16 +195,21 @@ async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
         }
     }
 
+    const databaseDiscordIds = new Set(
+        rows.map(row => String(row.resolved_discord_id || '').trim()).filter(Boolean)
+    );
+    let overlapCount = 0;
     for (const row of rows) {
         const discordId = String(row.resolved_discord_id || '').trim();
         const member = memberCache.get(discordId);
         if (!member) continue;
+        overlapCount++;
         const name = member.displayName || member.user?.globalName || member.user?.username
             || row.discord_name || row.steam_name;
         linked.set(discordId, { ...row, name });
     }
 
-    console.log(`[Leaderboard] Guild ${guild.id}: ${memberCache.size} guild members; ${linked.size} linked server players`);
+    console.log(`[Leaderboard] Guild ${guild.id}: ${memberCache.size} guild members; ${databaseDiscordIds.size} database Discord IDs; ${overlapCount} matched rows; ${linked.size} linked players`);
     return linked;
 }
 
@@ -257,8 +262,7 @@ function getCandidateRows(rows, fields) {
 
 async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = guildMemberCache) {
     const config = LEADERBOARDS[name];
-    const candidates = getCandidateRows(leaderboard.rows, config.fields);
-    const memberMap = await resolveMembers(guild, candidates, memberCache);
+    const memberMap = await resolveMembers(guild, leaderboard.rows, memberCache);
     const fields = config.fields.map(field => ({
         name: field.name,
         value: formatRows(rankRows(memberMap, field.valueKey, field.rankKey), field),
@@ -288,6 +292,7 @@ async function publishAllWithClient(client) {
     const guild = await client.guilds.fetch(guildId);
     const channel = await guild.channels.fetch(channelId);
     if (!channel?.isTextBased()) throw new Error(`Channel ${channelId} is not text-based`);
+    guildMemberCache.clear();
 
     const storedIds = readStoredMessageIds();
     const newIds = {};
