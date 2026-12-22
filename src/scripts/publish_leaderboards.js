@@ -29,8 +29,8 @@ const LEADERBOARDS = {
         emoji: '🪹',
         color: 0x82c91e,
         fields: [
-            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points' },
-            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points' }
+            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points', babyKeys: ['babies', 'baby_count', 'nest_babies'] },
+            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points', babyKeys: ['weekly_babies', 'babies', 'baby_count', 'nest_babies'] }
         ],
         updatedAtKey: 'nesting_updated_at'
     },
@@ -221,7 +221,13 @@ function formatRows(rows, field) {
             : ` (#${formatNumber(row[field.rankKey])})`;
         let value = formatNumber(row[field.valueKey]);
         if (field.valueKey.includes('playtime')) value = formatPlaytime(row[field.valueKey]);
-        return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}`;
+        let detail = '';
+        if (field.babyKeys) {
+            const babyKey = field.babyKeys.find(key => row[key] != null);
+            const babies = row._staleRankValue ? 0 : Number(row[babyKey] || 0);
+            detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
+        }
+        return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}${detail}`;
     }).join('\n');
 }
 
