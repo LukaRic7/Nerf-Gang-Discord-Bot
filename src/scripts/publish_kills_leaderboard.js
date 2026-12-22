@@ -169,16 +169,7 @@ async function resolveNames(guild, rows, memberCache = new Map()) {
         const row = rows[index];
         if (!row.discord_id) continue;
 
-        let member = memberCache.get(row.discord_id);
-        if (!memberCache.has(row.discord_id)) {
-            try {
-                member = await guild.members.fetch(row.discord_id);
-                memberCache.set(row.discord_id, member);
-            } catch {
-                memberCache.set(row.discord_id, null);
-                continue;
-            }
-        }
+        const member = memberCache.get(row.discord_id);
         if (!member) continue;
 
         const name = member.displayName
@@ -209,6 +200,14 @@ function formatRows(rows, valueKey, rankKey) {
 
 async function createKillsEmbed(guild, leaderboard) {
     const memberCache = new Map();
+    try {
+        const members = await guild.members.fetch();
+        for (const member of members.values()) {
+            memberCache.set(member.id, member);
+        }
+    } catch (error) {
+        console.error('[Leaderboard] Failed to fetch guild members:', error);
+    }
     const allTime = await resolveNames(guild, leaderboard.allTime, memberCache);
     const monthly = await resolveNames(guild, leaderboard.monthly, memberCache);
 
@@ -264,7 +263,8 @@ async function publish(mode, messageId) {
 
     const client = new Client({
         intents: [
-            GatewayIntentBits.Guilds
+            GatewayIntentBits.Guilds,
+            GatewayIntentBits.GuildMembers
         ]
     });
 
