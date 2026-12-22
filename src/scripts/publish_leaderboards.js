@@ -29,8 +29,8 @@ const LEADERBOARDS = {
         emoji: '🪹',
         color: 0x82c91e,
         fields: [
-            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'nest points' },
-            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'nest points' }
+            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points' },
+            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points' }
         ],
         updatedAtKey: 'nesting_updated_at'
     },
@@ -39,8 +39,8 @@ const LEADERBOARDS = {
         emoji: '⏱️',
         color: 0x339af0,
         fields: [
-            { name: 'All-time', valueKey: 'playtime_minutes', rankKey: 'playtime_rank', unit: 'minutes' },
-            { name: 'Weekly', valueKey: 'weekly_playtime_minutes', rankKey: 'weekly_playtime_rank', unit: 'minutes' }
+            { name: 'All-time', valueKey: 'playtime_minutes', rankKey: 'playtime_rank', unit: '' },
+            { name: 'Weekly', valueKey: 'weekly_playtime_minutes', rankKey: 'weekly_playtime_rank', unit: '' }
         ],
         updatedAtKey: 'playtime_updated_at'
     },
