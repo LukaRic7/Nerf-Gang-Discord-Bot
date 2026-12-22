@@ -162,42 +162,55 @@ function formatDatabaseAge(updatedAt, databasePath) {
     return `${minutes}m`;
 }
 
-async function resolveNames(guild, rows) {
+async function resolveNames(guild, rows, memberCache = new Map()) {
     const resolved = [];
 
     for (let index = 0; index < rows.length; index++) {
         const row = rows[index];
-        let name = row.discord_name || row.steam_name;
+        if (!row.discord_id) continue;
 
-        if (row.discord_id) {
+        let member = memberCache.get(row.discord_id);
+        if (!memberCache.has(row.discord_id)) {
             try {
-                const member = await guild.members.fetch(row.discord_id);
-                name = member?.displayName || member?.user?.globalName || member?.user?.username || name;
+                member = await guild.members.fetch(row.discord_id);
+                memberCache.set(row.discord_id, member);
             } catch {
-                // The account may have left the guild; keep the database name.
+                memberCache.set(row.discord_id, null);
+                continue;
             }
         }
+        if (!member) continue;
 
-        resolved.push({ ...row, name, position: index + 1 });
+        const name = member.displayName
+            || member.user?.globalName
+            || member.user?.username
+            || row.discord_name
+            || row.steam_name;
+        resolved.push({ ...row, name, position: resolved.length + 1 });
     }
 
     return resolved;
 }
 
+function escapeMarkdown(value) {
+    return String(value).replace(/([*_~`|])/g, '\\$1');
+}
+
 function formatRows(rows, valueKey, rankKey) {
-    if (!rows.length) return '```ahk\nNo linked players found\n```';
+    if (!rows.length) return 'No linked server members found';
 
     const lines = rows.map(row => {
         const rank = row[rankKey] == null ? '' : ` (#${formatNumber(row[rankKey])})`;
-        return `#${row.position}${rank} ${row.name} - ${formatNumber(row[valueKey])} kills`;
+        return `**#${row.position}**${rank} — **${escapeMarkdown(row.name)}** · ${formatNumber(row[valueKey])} kills`;
     });
 
-    return `\`\`\`ahk\n${lines.join('\n')}\n\`\`\``;
+    return lines.join('\n');
 }
 
 async function createKillsEmbed(guild, leaderboard) {
-    const allTime = await resolveNames(guild, leaderboard.allTime);
-    const monthly = await resolveNames(guild, leaderboard.monthly);
+    const memberCache = new Map();
+    const allTime = await resolveNames(guild, leaderboard.allTime, memberCache);
+    const monthly = await resolveNames(guild, leaderboard.monthly, memberCache);
 
     return new EmbedBuilder()
         .setTitle('🔪  Kills Leaderboard')
