@@ -48,9 +48,8 @@ async function startLeaderboardRefresh() {
     refreshTimer.unref?.();
 }
 
-// Support the current event name and the legacy ready alias.
+// Discord.js v14 uses clientReady for a fully initialized client.
 client.once('clientReady', startLeaderboardRefresh);
-client.once('ready', startLeaderboardRefresh);
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {

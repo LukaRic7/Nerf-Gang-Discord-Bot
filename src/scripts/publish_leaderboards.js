@@ -184,19 +184,14 @@ function escapeMarkdown(value) {
 
 async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
     const linked = new Map();
-    const uniqueDiscordIds = [];
-
-    for (const row of rows) {
-        const discordId = String(row.resolved_discord_id || '').trim();
-        if (discordId && !memberCache.has(discordId)) uniqueDiscordIds.push(discordId);
-    }
-
-    for (const discordId of uniqueDiscordIds) {
+    if (memberCache.size === 0) {
         try {
-            const member = await guild.members.fetch(discordId);
-            memberCache.set(discordId, member);
+            const members = await guild.members.fetch();
+            for (const member of members.values()) {
+                memberCache.set(String(member.id).trim(), member);
+            }
         } catch (error) {
-            memberCache.set(discordId, null);
+            console.error('[Leaderboard] Failed to fetch guild members:', error);
         }
     }
 
@@ -209,7 +204,7 @@ async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
         linked.set(discordId, { ...row, name });
     }
 
-    console.log(`[Leaderboard] Guild ${guild.id}: checked ${uniqueDiscordIds.length} Discord IDs; ${linked.size} linked server players`);
+    console.log(`[Leaderboard] Guild ${guild.id}: ${memberCache.size} guild members; ${linked.size} linked server players`);
     return linked;
 }
 
