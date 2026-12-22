@@ -89,7 +89,6 @@ async function readLeaderboard() {
     }
 
     const database = await openDatabaseReadOnly(databasePath);
-    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
 
     try {
         const metadata = await get(
@@ -100,25 +99,27 @@ async function readLeaderboard() {
         );
         const allTime = await all(
             database,
-            `SELECT l.kills, l.kills_rank, p.discord_id, p.discord_name, p.steam_name
+            `SELECT l.kills, l.kills_rank,
+                    COALESCE(NULLIF(l.discord_id, ''), p.discord_id) AS discord_id,
+                    p.discord_name, p.steam_name
              FROM leaderboard l
              JOIN players p ON p.steam_id = l.steam_id
-             WHERE p.discord_id IS NOT NULL
+             WHERE COALESCE(NULLIF(l.discord_id, ''), p.discord_id) IS NOT NULL
                AND l.kills >= 0
-             ORDER BY l.kills DESC, l.kills_rank ASC, p.steam_name COLLATE NOCASE ASC
-             LIMIT ?`,
-            [limit]
+             ORDER BY l.kills DESC, l.kills_rank ASC, p.steam_name COLLATE NOCASE ASC`,
+            []
         );
         const monthly = await all(
             database,
-            `SELECT l.monthly_kills, l.monthly_kills_rank, p.discord_id, p.discord_name, p.steam_name
+            `SELECT l.monthly_kills, l.monthly_kills_rank,
+                    COALESCE(NULLIF(l.discord_id, ''), p.discord_id) AS discord_id,
+                    p.discord_name, p.steam_name
              FROM leaderboard l
              JOIN players p ON p.steam_id = l.steam_id
-             WHERE p.discord_id IS NOT NULL
+             WHERE COALESCE(NULLIF(l.discord_id, ''), p.discord_id) IS NOT NULL
                AND l.monthly_kills >= 0
-             ORDER BY l.monthly_kills DESC, l.monthly_kills_rank ASC, p.steam_name COLLATE NOCASE ASC
-             LIMIT ?`,
-            [limit]
+             ORDER BY l.monthly_kills DESC, l.monthly_kills_rank ASC, p.steam_name COLLATE NOCASE ASC`,
+            []
         );
 
         return {
@@ -164,12 +165,13 @@ function formatDatabaseAge(updatedAt, databasePath) {
 
 async function resolveNames(guild, rows, memberCache = new Map()) {
     const resolved = [];
+    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
 
-    for (let index = 0; index < rows.length; index++) {
+    for (let index = 0; index < rows.length && resolved.length < limit; index++) {
         const row = rows[index];
         if (!row.discord_id) continue;
 
-        const member = memberCache.get(row.discord_id);
+        const member = memberCache.get(String(row.discord_id).trim());
         if (!member) continue;
 
         const name = member.displayName
@@ -203,8 +205,9 @@ async function createKillsEmbed(guild, leaderboard) {
     try {
         const members = await guild.members.fetch();
         for (const member of members.values()) {
-            memberCache.set(member.id, member);
+            memberCache.set(String(member.id).trim(), member);
         }
+        console.log(`[Leaderboard] Guild ${guild.id}: ${members.size} cached members; ${leaderboard.allTime.length} all-time linked rows; ${leaderboard.monthly.length} monthly linked rows`);
     } catch (error) {
         console.error('[Leaderboard] Failed to fetch guild members:', error);
     }
