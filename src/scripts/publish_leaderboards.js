@@ -216,16 +216,54 @@ async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
 function formatRows(rows, field) {
     if (!rows.length) return 'No linked server members found';
     return rows.map((row, index) => {
-        const rank = row[field.rankKey] == null ? '' : ` (#${formatNumber(row[field.rankKey])})`;
+        const rank = row._staleRankValue || row[field.rankKey] == null
+            ? ''
+            : ` (#${formatNumber(row[field.rankKey])})`;
         let value = formatNumber(row[field.valueKey]);
         if (field.valueKey.includes('playtime')) value = formatPlaytime(row[field.valueKey]);
         return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}`;
     }).join('\n');
 }
 
+function normalizeRankedValues(memberMap, valueKey, rankKey) {
+    const rows = [...memberMap.values()].sort((left, right) => {
+        const valueDifference = Number(right[valueKey] || 0) - Number(left[valueKey] || 0);
+        if (valueDifference !== 0) return valueDifference;
+        return Number(left[rankKey] || Number.MAX_SAFE_INTEGER)
+            - Number(right[rankKey] || Number.MAX_SAFE_INTEGER);
+    });
+    const staleRows = new Set();
+
+    for (let index = 0; index < rows.length - 1; index++) {
+        const left = rows[index];
+        const right = rows[index + 1];
+        const leftValue = Number(left[valueKey] || 0);
+        const rightValue = Number(right[valueKey] || 0);
+        const leftRank = Number(left[rankKey]);
+        const rightRank = Number(right[rankKey]);
+
+        if (
+            leftValue > 0
+            && rightValue > 0
+            && leftValue > rightValue
+            && Number.isFinite(leftRank)
+            && leftRank > 0
+            && Number.isFinite(rightRank)
+            && rightRank > 0
+            && leftRank > rightRank
+        ) {
+            staleRows.add(left);
+        }
+    }
+
+    return rows.map(row => staleRows.has(row)
+        ? { ...row, [valueKey]: 0, _staleRankValue: true }
+        : { ...row });
+}
+
 function rankRows(memberMap, valueKey, rankKey) {
     const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
-    return [...memberMap.values()]
+    return normalizeRankedValues(memberMap, valueKey, rankKey)
         .sort((left, right) => {
             const valueDifference = Number(right[valueKey] || 0) - Number(left[valueKey] || 0);
             if (valueDifference !== 0) return valueDifference;
