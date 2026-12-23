@@ -19,8 +19,8 @@ const LEADERBOARDS = {
         emoji: '🔪',
         color: 0xff0000,
         fields: [
-            { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', unit: 'kills' },
-            { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', unit: 'kills' }
+            { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', ratioKey: 'kd_ratio', unit: 'kills' },
+            { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', ratioKey: 'monthly_kd_ratio', unit: 'kills' }
         ],
         updatedAtKey: 'kills_updated_at'
     },
@@ -226,6 +226,10 @@ function formatRows(rows, field) {
             const babyKey = field.babyKeys.find(key => row[key] != null);
             const babies = row._staleRankValue ? 0 : Number(row[babyKey] || 0);
             detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
+        }
+        if (field.ratioKey) {
+            const ratio = row._staleRankValue ? 0 : Number(row[field.ratioKey] || 0);
+            detail = ` (${ratio.toFixed(2)} kdr)`;
         }
         return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}${detail}`;
     }).join('\n');
