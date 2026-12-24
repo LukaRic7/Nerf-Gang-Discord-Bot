@@ -42,9 +42,10 @@ function createNestEmbed(session) {
         + `**Code:** \`${session.nestCode}\``;
     if (session.extraNote) description += `\n\n${session.extraNote}`;
 
+    const speciesEmoji = session.speciesEmoji?.toString() || `:${session.speciesName}:`;
     const embed = new EmbedBuilder()
         .setColor(0x3498db)
-        .setTitle(`🪹 ${session.displayName} is Nesting! :${session.speciesName}:`)
+        .setTitle(`🪹 ${session.displayName} is Nesting! ${speciesEmoji}`)
         .setDescription(description)
         .addFields({
             name: ':pencil: Egg Reservation List',
@@ -58,14 +59,14 @@ function createNestEmbed(session) {
 
 function createNestComponents(session) {
     const reserve = new ButtonBuilder()
-        .setCustomId(`${COMPONENT_PREFIX}reserve:${session.messageId}`)
+        .setCustomId(`${COMPONENT_PREFIX}reserve`)
         .setLabel('Reserve Egg')
-        .setStyle(ButtonStyle.Primary)
+        .setStyle(ButtonStyle.Success)
         .setEmoji('🥚');
     const cancel = new ButtonBuilder()
-        .setCustomId(`${COMPONENT_PREFIX}cancel:${session.messageId}`)
+        .setCustomId(`${COMPONENT_PREFIX}cancel`)
         .setLabel('Cancel Reservation')
-        .setStyle(ButtonStyle.Secondary)
+        .setStyle(ButtonStyle.Danger)
         .setEmoji('🍳');
 
     return [new ActionRowBuilder({ components: [reserve, cancel] })];
@@ -95,9 +96,10 @@ async function handleInteraction(interaction) {
     if (!interaction.isButton()) return false;
     if (!interaction.customId?.startsWith(COMPONENT_PREFIX)) return false;
 
-    const [, action, messageId] = interaction.customId.split(':');
+    const [, action] = interaction.customId.split(':');
     if (action !== 'reserve' && action !== 'cancel') return false;
 
+    const messageId = interaction.message?.id;
     const session = nestSessions.get(messageId);
     if (!session?.active) {
         if (!interaction.deferred && !interaction.replied) {
@@ -250,6 +252,7 @@ module.exports = {
             displayName: getDisplayName(interaction),
             speciesName,
             roleId: species[1],
+            speciesEmoji: interaction.guild?.emojis?.cache?.find(emoji => emoji.name === speciesName) || null,
             readyUnix: Math.floor((now + minutesUntilReady * 60 * 1000) / 1000),
             nestCode,
             extraNote,
