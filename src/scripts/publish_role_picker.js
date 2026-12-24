@@ -85,27 +85,28 @@ function createRolePickerEmbed() {
 function createRolePickerComponents(guild = null) {
     const rows = [];
     const categories = [
-        [ROLE_PICKER_SPECIES.Carnivores, ButtonStyle.Danger],
-        [ROLE_PICKER_SPECIES.Herbivores, ButtonStyle.Success],
-        [ROLE_PICKER_SPECIES.Omnivores, ButtonStyle.Primary]
+        ['Carnivores', ROLE_PICKER_SPECIES.Carnivores, ButtonStyle.Danger],
+        ['Herbivores', ROLE_PICKER_SPECIES.Herbivores, ButtonStyle.Success],
+        ['Omnivores', ROLE_PICKER_SPECIES.Omnivores, ButtonStyle.Primary]
     ];
+    const speciesWithStyles = categories.flatMap(([, species, style]) =>
+        species.map(([name, roleId]) => [name, roleId, style])
+    );
 
-    for (const [species, style] of categories) {
-        for (let index = 0; index < species.length; index += 5) {
-            const row = new ActionRowBuilder();
-            for (const [name, roleId] of species.slice(index, index + 5)) {
-                const button = new ButtonBuilder()
-                    .setCustomId(`${ROLE_PICKER_CUSTOM_ID_PREFIX}${roleId}`)
-                    .setLabel(name)
-                    .setStyle(style);
+    for (let index = 0; index < speciesWithStyles.length; index += 5) {
+        const row = new ActionRowBuilder();
+        for (const [name, roleId, style] of speciesWithStyles.slice(index, index + 5)) {
+            const button = new ButtonBuilder()
+                .setCustomId(`${ROLE_PICKER_CUSTOM_ID_PREFIX}${roleId}`)
+                .setLabel(name)
+                .setStyle(style);
 
-                const serverEmoji = guild?.emojis?.cache?.find(emoji => emoji.name === name);
-                if (serverEmoji) button.setEmoji({ id: serverEmoji.id, name: serverEmoji.name });
+            const serverEmoji = guild?.emojis?.cache?.find(emoji => emoji.name === name);
+            if (serverEmoji) button.setEmoji({ id: serverEmoji.id, name: serverEmoji.name });
 
-                row.addComponents(button);
-            }
-            rows.push(row);
+            row.addComponents(button);
         }
+        rows.push(row);
     }
 
     return rows;
