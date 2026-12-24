@@ -73,26 +73,33 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (interaction.isButton() || interaction.isModalSubmit()) {
-        if (!interaction.customId.startsWith('coords:')) return;
-
-        const command = interaction.client.commands.get('coords');
-        if (!command?.handleInteraction) return;
-
-        try {
+        if (interaction.customId.startsWith('nest:')) {
+            const command = interaction.client.commands.get('nest');
+            if (!command?.handleInteraction) return;
             await command.handleInteraction(interaction);
-        } catch (error) {
-            console.error('[Commands] /coords component interaction failed:', error);
-            const response = {
-                content: 'The map could not be updated. Please try again later.',
-                embeds: [],
-                components: []
-            };
-            if (interaction.isModalSubmit() && interaction.deferred) {
-                await interaction.followUp({ ...response, flags: MessageFlags.Ephemeral });
-            } else if (interaction.deferred || interaction.replied) {
-                await interaction.editReply(response);
-            } else {
-                await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+            return;
+        }
+
+        if (interaction.customId.startsWith('coords:')) {
+            const command = interaction.client.commands.get('coords');
+            if (!command?.handleInteraction) return;
+
+            try {
+                await command.handleInteraction(interaction);
+            } catch (error) {
+                console.error('[Commands] /coords component interaction failed:', error);
+                const response = {
+                    content: 'The map could not be updated. Please try again later.',
+                    embeds: [],
+                    components: []
+                };
+                if (interaction.isModalSubmit() && interaction.deferred) {
+                    await interaction.followUp({ ...response, flags: MessageFlags.Ephemeral });
+                } else if (interaction.deferred || interaction.replied) {
+                    await interaction.editReply(response);
+                } else {
+                    await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+                }
             }
         }
         return;
