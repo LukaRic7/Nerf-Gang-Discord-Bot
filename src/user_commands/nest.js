@@ -66,7 +66,7 @@ function createNestComponents(session) {
         .setCustomId(`${COMPONENT_PREFIX}cancel:${session.messageId}`)
         .setLabel('Cancel Reservation')
         .setStyle(ButtonStyle.Secondary)
-        .setEmoji({ name: 'cooking' });
+        .setEmoji('🍳');
 
     return [new ActionRowBuilder({ components: [reserve, cancel] })];
 }
