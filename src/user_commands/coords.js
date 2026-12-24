@@ -490,7 +490,7 @@ async function handleInteraction(interaction) {
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('coords')
-        .setDescription('Show a location on the world map.')
+        .setDescription('Show your location on the world map.')
         .addStringOption(option => option
             .setName('coordnates')
             .setDescription('Paste coordinates from ingame.')
