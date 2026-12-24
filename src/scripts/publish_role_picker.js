@@ -82,25 +82,30 @@ function createRolePickerEmbed() {
         );
 }
 
-function createRolePickerComponents() {
-    const allSpecies = [
-        ...ROLE_PICKER_SPECIES.Carnivores.map(([name, roleId]) => [name, roleId]),
-        ...ROLE_PICKER_SPECIES.Herbivores.map(([name, roleId]) => [name, roleId]),
-        ...ROLE_PICKER_SPECIES.Omnivores.map(([name, roleId]) => [name, roleId])
-    ];
+function createRolePickerComponents(guild = null) {
     const rows = [];
+    const categories = [
+        [ROLE_PICKER_SPECIES.Carnivores, ButtonStyle.Danger],
+        [ROLE_PICKER_SPECIES.Herbivores, ButtonStyle.Success],
+        [ROLE_PICKER_SPECIES.Omnivores, ButtonStyle.Primary]
+    ];
 
-    for (let index = 0; index < allSpecies.length; index += 5) {
-        const row = new ActionRowBuilder();
-        for (const [name, roleId] of allSpecies.slice(index, index + 5)) {
-            row.addComponents(
-                new ButtonBuilder()
+    for (const [species, style] of categories) {
+        for (let index = 0; index < species.length; index += 5) {
+            const row = new ActionRowBuilder();
+            for (const [name, roleId] of species.slice(index, index + 5)) {
+                const button = new ButtonBuilder()
                     .setCustomId(`${ROLE_PICKER_CUSTOM_ID_PREFIX}${roleId}`)
                     .setLabel(name)
-                    .setStyle(ButtonStyle.Secondary)
-            );
+                    .setStyle(style);
+
+                const serverEmoji = guild?.emojis?.cache?.find(emoji => emoji.name === name);
+                if (serverEmoji) button.setEmoji({ id: serverEmoji.id, name: serverEmoji.name });
+
+                row.addComponents(button);
+            }
+            rows.push(row);
         }
-        rows.push(row);
     }
 
     return rows;
@@ -113,7 +118,7 @@ async function publishRolePickerWithClient(client) {
     if (!channel?.isTextBased()) throw new Error(`Channel ${ROLE_PICKER_CHANNEL_ID} is not text-based`);
 
     const embed = createRolePickerEmbed();
-    const components = createRolePickerComponents();
+    const components = createRolePickerComponents(guild);
     const messageId = readStoredMessageId();
 
     if (messageId) {
