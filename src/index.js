@@ -7,6 +7,10 @@ const {
     publishAllWithClient,
     UPDATE_INTERVAL_MS
 } = require('./scripts/publish_leaderboards.js');
+const {
+    handleRolePickerInteraction,
+    publishRolePickerWithClient
+} = require('./scripts/publish_role_picker.js');
 
 // Create the client instance
 const client = new Client({
@@ -44,6 +48,11 @@ async function startLeaderboardRefresh() {
     leaderboardRefreshStarted = true;
     console.log(`[Bot] Logged in as: "${client.user.tag}"`);
     await refreshLeaderboards();
+    try {
+        await publishRolePickerWithClient(client);
+    } catch (error) {
+        console.error('[Role Picker] Failed to publish:', error);
+    }
     const refreshTimer = setInterval(refreshLeaderboards, UPDATE_INTERVAL_MS);
     refreshTimer.unref?.();
 }
@@ -53,6 +62,16 @@ client.once('clientReady', startLeaderboardRefresh);
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
+    try {
+        if (await handleRolePickerInteraction(interaction)) return;
+    } catch (error) {
+        console.error('[Role Picker] Failed to update role:', error);
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferUpdate();
+        }
+        return;
+    }
+
     if (interaction.isButton() || interaction.isModalSubmit()) {
         if (!interaction.customId.startsWith('coords:')) return;
 
