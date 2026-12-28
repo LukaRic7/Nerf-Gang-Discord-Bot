@@ -19,8 +19,8 @@ const LEADERBOARDS = {
         emoji: '🔪',
         color: 0xff0000,
         fields: [
-            { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', ratioKey: 'kd_ratio', unit: 'kills' },
-            { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', ratioKey: 'monthly_kd_ratio', unit: 'kills' }
+            { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'all-time', timestampKeys: ['updated_at'] },
+            { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', ratioKey: 'monthly_kd_ratio', unit: 'kills', period: 'monthly', timestampKeys: ['monthly_kills_updated_at', 'monthly_updated_at', 'updated_at'] }
         ],
         updatedAtKey: 'kills_updated_at'
     },
@@ -29,8 +29,8 @@ const LEADERBOARDS = {
         emoji: '🪹',
         color: 0x82c91e,
         fields: [
-            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points', babyKeys: ['babies', 'baby_count', 'nest_babies'] },
-            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points', babyKeys: ['weekly_babies', 'babies', 'baby_count', 'nest_babies'] }
+            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points', babyKeys: ['babies', 'baby_count', 'nest_babies'], period: 'all-time', timestampKeys: ['updated_at'] },
+            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points', babyKeys: ['weekly_babies', 'babies', 'baby_count', 'nest_babies'], period: 'weekly', timestampKeys: ['weekly_nesting_updated_at', 'weekly_updated_at', 'updated_at'] }
         ],
         updatedAtKey: 'nesting_updated_at'
     },
@@ -39,8 +39,8 @@ const LEADERBOARDS = {
         emoji: '⏱️',
         color: 0x339af0,
         fields: [
-            { name: 'All-time', valueKey: 'playtime_minutes', rankKey: 'playtime_rank', unit: '' },
-            { name: 'Weekly', valueKey: 'weekly_playtime_minutes', rankKey: 'weekly_playtime_rank', unit: '' }
+            { name: 'All-time', valueKey: 'playtime_minutes', rankKey: 'playtime_rank', unit: '', period: 'all-time', timestampKeys: ['updated_at'] },
+            { name: 'Weekly', valueKey: 'weekly_playtime_minutes', rankKey: 'weekly_playtime_rank', unit: '', period: 'weekly', timestampKeys: ['weekly_playtime_updated_at', 'weekly_updated_at', 'updated_at'] }
         ],
         updatedAtKey: 'playtime_updated_at'
     },
@@ -216,7 +216,7 @@ async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
 function formatRows(rows, field) {
     if (!rows.length) return 'No linked server members found';
     return rows.map((row, index) => {
-        const rank = row._staleRankValue || row[field.rankKey] == null
+        const rank = row[field.rankKey] == null
             ? ''
             : ` (#${formatNumber(row[field.rankKey])})`;
         let value = formatNumber(row[field.valueKey]);
@@ -224,56 +224,59 @@ function formatRows(rows, field) {
         let detail = '';
         if (field.babyKeys) {
             const babyKey = field.babyKeys.find(key => row[key] != null);
-            const babies = row._staleRankValue ? 0 : Number(row[babyKey] || 0);
+            const babies = Number(row[babyKey] || 0);
             detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
         }
         if (field.ratioKey) {
-            const ratio = row._staleRankValue ? 0 : Number(row[field.ratioKey] || 0);
+            const ratio = Number(row[field.ratioKey] || 0);
             detail = ` (${ratio.toFixed(2)} kdr)`;
         }
         return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}${detail}`;
     }).join('\n');
 }
 
-function normalizeRankedValues(memberMap, valueKey, rankKey) {
-    const rows = [...memberMap.values()].sort((left, right) => {
-        const valueDifference = Number(right[valueKey] || 0) - Number(left[valueKey] || 0);
-        if (valueDifference !== 0) return valueDifference;
-        return Number(left[rankKey] || Number.MAX_SAFE_INTEGER)
-            - Number(right[rankKey] || Number.MAX_SAFE_INTEGER);
-    });
-    const staleRows = new Set();
-
-    for (let index = 0; index < rows.length - 1; index++) {
-        const left = rows[index];
-        const right = rows[index + 1];
-        const leftValue = Number(left[valueKey] || 0);
-        const rightValue = Number(right[valueKey] || 0);
-        const leftRank = Number(left[rankKey]);
-        const rightRank = Number(right[rankKey]);
-
-        if (
-            leftValue > 0
-            && rightValue > 0
-            && leftValue > rightValue
-            && Number.isFinite(leftRank)
-            && leftRank > 0
-            && Number.isFinite(rightRank)
-            && rightRank > 0
-            && leftRank > rightRank
-        ) {
-            staleRows.add(left);
-        }
+function parseDatabaseTimestamp(value) {
+    if (typeof value !== 'string' && typeof value !== 'number') return NaN;
+    if (typeof value === 'number') return value;
+    const trimmed = value.trim();
+    if (!trimmed) return NaN;
+    let timestamp = Date.parse(trimmed);
+    if (Number.isNaN(timestamp) && /^\d{4}-\d{2}-\d{2}[ T]/.test(trimmed)) {
+        timestamp = Date.parse(`${trimmed.replace(' ', 'T')}Z`);
     }
-
-    return rows.map(row => staleRows.has(row)
-        ? { ...row, [valueKey]: 0, _staleRankValue: true }
-        : { ...row });
+    return timestamp;
 }
 
-function rankRows(memberMap, valueKey, rankKey) {
+function getPeriodStartMs(period, now = Date.now()) {
+    const date = new Date(now);
+    if (period === 'weekly') {
+        const utc = new Date(Date.UTC(
+            date.getUTCFullYear(),
+            date.getUTCMonth(),
+            date.getUTCDate()
+        ));
+        const daysSinceMonday = (utc.getUTCDay() + 6) % 7;
+        utc.setUTCDate(utc.getUTCDate() - daysSinceMonday);
+        return utc.getTime();
+    }
+    if (period === 'monthly') {
+        return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+    }
+    return null;
+}
+
+function isRowInCurrentPeriod(row, timestampKeys = [], period = 'all-time', now = Date.now()) {
+    if (period !== 'weekly' && period !== 'monthly') return true;
+    const timestampKey = timestampKeys.find(key => row[key] != null);
+    if (!timestampKey) return false;
+    const timestamp = parseDatabaseTimestamp(row[timestampKey]);
+    return Number.isFinite(timestamp) && timestamp >= getPeriodStartMs(period, now);
+}
+
+function rankRows(memberMap, valueKey, rankKey, timestampKeys = [], period = 'all-time', now = Date.now()) {
     const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
-    return normalizeRankedValues(memberMap, valueKey, rankKey)
+    return [...memberMap.values()]
+        .filter(row => isRowInCurrentPeriod(row, timestampKeys, period, now))
         .sort((left, right) => {
             const valueDifference = Number(right[valueKey] || 0) - Number(left[valueKey] || 0);
             if (valueDifference !== 0) return valueDifference;
@@ -313,7 +316,13 @@ async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = gu
     const memberMap = await resolveMembers(guild, leaderboard.rows, memberCache);
     const fields = config.fields.map(field => ({
         name: field.name,
-        value: formatRows(rankRows(memberMap, field.valueKey, field.rankKey), field),
+        value: formatRows(rankRows(
+            memberMap,
+            field.valueKey,
+            field.rankKey,
+            field.timestampKeys,
+            field.period
+        ), field),
         inline: false
     }));
 
@@ -423,6 +432,9 @@ module.exports = {
     formatPlaytime,
     formatRows,
     getDatabasePath,
+    getPeriodStartMs,
+    isRowInCurrentPeriod,
+    parseDatabaseTimestamp,
     rankRows,
     readLeaderboards,
     readStoredMessageId,
