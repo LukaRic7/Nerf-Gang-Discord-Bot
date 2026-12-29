@@ -2,10 +2,11 @@ const { ChannelType } = require('discord.js');
 
 const CHANNEL_NAME_OPTIONS = [
     { name: 'Steamrollers', emoji: ':Diabloceratops:' },
-    { name: 'Honking Noodle', emoji: ':Gallimimus:' }
+    { name: 'Honking Noodle', emoji: ':Gallimimus:' },
+    { name: 'Power Rangers', emoji: ':Omniraptor:' }
 ];
 
-const PARENT_CATEGORY_ID = '1523051919239811144';
+const PARENT_CATEGORY_ID = '1578459432101355571';
 const LISTENER_CHANNEL_ID = '1587617849675882548';
 const SEPARATOR = '⌠';
 const FANCY_LOWERCASE = Array.from('𝓪𝓫𝓬𝓭𝓮𝓯𝓰𝓱𝓲𝓳𝓴𝓵𝓶𝓷𝓸𝓹𝓺𝓻𝓼𝓽𝓾𝓿𝔁𝔂𝔃');
