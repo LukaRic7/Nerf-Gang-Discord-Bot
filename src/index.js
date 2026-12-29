@@ -11,12 +11,14 @@ const {
     handleRolePickerInteraction,
     publishRolePickerWithClient
 } = require('./scripts/publish_role_picker.js');
+const dynamicVoice = require('./scripts/dynamic_voice.js');
 
 // Create the client instance
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMembers
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildVoiceStates
     ]
 });
 
@@ -59,6 +61,10 @@ async function startLeaderboardRefresh() {
 
 // Discord.js v14 uses clientReady for a fully initialized client.
 client.once('clientReady', startLeaderboardRefresh);
+
+client.on('voiceStateUpdate', async (oldState, newState) => {
+    await dynamicVoice.onStateUpdated(oldState, newState);
+});
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
