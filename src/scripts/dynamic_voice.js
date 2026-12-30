@@ -1,4 +1,4 @@
-const { ChannelType } = require('discord.js');
+const { ChannelType, PermissionsBitField } = require('discord.js');
 
 const CHANNEL_NAME_OPTIONS = [
     { name: 'Steamrollers', emoji: ':Diabloceratops:' },
@@ -23,14 +23,25 @@ function toFancyScript(text) {
     return Array.from(text, character => fancyCharacters.get(character) || character).join('');
 }
 
-function formatChannelName({ name, emoji }) {
-    return `${emoji}${SEPARATOR}${toFancyScript(name)}`;
+function resolveEmoji(guild, emojiToken) {
+    const match = /^:([^:]+):$/.exec(emojiToken);
+    if (!match) return emojiToken;
+
+    const emoji = guild.emojis.cache.find(candidate => candidate.name === match[1]);
+    if (!emoji) {
+        throw new Error(`Configured emoji "${match[1]}" was not found in guild ${guild.id}`);
+    }
+    return emoji.toString();
+}
+
+function formatChannelName(option, guild) {
+    return `${resolveEmoji(guild, option.emoji)}${SEPARATOR}${toFancyScript(option.name)}`;
 }
 
 function chooseChannelName(guild) {
     const options = CHANNEL_NAME_OPTIONS.map(option => ({
         ...option,
-        channelName: formatChannelName(option)
+        channelName: formatChannelName(option, guild)
     }));
     const occupiedNames = new Set(
         guild.channels.cache
@@ -47,15 +58,33 @@ function chooseChannelName(guild) {
 
 async function createTempVoiceChannel(newState) {
     const { member, guild } = newState;
-    const option = chooseChannelName(guild);
-    reservedChannelNames.add(option.channelName);
-
+    let option;
     let channel;
     try {
+        option = chooseChannelName(guild);
+        reservedChannelNames.add(option.channelName);
         channel = await guild.channels.create({
             name: option.channelName,
             type: ChannelType.GuildVoice,
-            parent: PARENT_CATEGORY_ID
+            parent: PARENT_CATEGORY_ID,
+            permissionOverwrites: [
+                {
+                    id: member.id,
+                    allow: [
+                        PermissionsBitField.Flags.ViewChannel,
+                        PermissionsBitField.Flags.Connect
+                    ]
+                },
+                {
+                    id: guild.client.user.id,
+                    allow: [
+                        PermissionsBitField.Flags.ViewChannel,
+                        PermissionsBitField.Flags.Connect,
+                        PermissionsBitField.Flags.ManageChannels,
+                        PermissionsBitField.Flags.MoveMembers
+                    ]
+                }
+            ]
         });
         tempChannels.set(channel.id, channel);
         await member.voice.setChannel(channel);
@@ -73,10 +102,10 @@ async function createTempVoiceChannel(newState) {
             } else {
                 tempChannels.set(channel.id, channel);
             }
-        } else {
+        } else if (option) {
             reservedChannelNames.delete(option.channelName);
         }
-        console.error('[Dynamic Voice] Failed to create or move into a temporary channel:', error);
+        console.error('[Dynamic Voice] Failed to prepare or create a temporary channel:', error);
     }
 }
 
