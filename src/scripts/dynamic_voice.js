@@ -1,9 +1,17 @@
 const { ChannelType, PermissionsBitField } = require('discord.js');
 
 const CHANNEL_NAME_OPTIONS = [
-    { name: 'Steamrollers', emoji: ':Diabloceratops:' },
-    { name: 'Honking Noodle', emoji: ':Gallimimus:' },
-    { name: 'Power Rangers', emoji: ':Omniraptor:' }
+    'Steamrollers', 'Honking Noodles', 'Power Rangers', 'Screaming Lizards', 'Headache Inducers',
+    'Unpaid Interns', 'Sniper Birds', 'Giggle Killers', 'Power Cows', 'Tacosaurus', 'Murder Ducks',
+    'Pachy Police'
+];
+const CHANNEL_EMOJI_OPTIONS = [
+    '🐵', '🦍', '🐶', '🐺', '🦊', '🦝', '🐱', '🦁', '🐯', '🐴', '🦄', '🦓', '🦌', '🦬', '🦂',
+    '🐮', '🐷', '🐗', '🐑', '🐪', '🦙', '🦒', '🐘', '🦣', '🦏', '🐭', '🐹', '🐇', '🐿️', '🦫',
+    '🦔', '🦇', '🐻', '🐻‍❄️', '🐨', '🐼', '🦥', '🦦', '🦘', '🦃', '🐓', '🐥', '🐧', '🦅', '🦆',
+    '🦢', '🦉', '🦩', '🦚', '🦜', '🪿', '🐸', '🐊', '🐢', '🦎', '🐍', '🦕', '🦖', '🐋', '🪳',
+    '🐬', '🦭', '🐠', '🐡', '🦈', '🐙', '🦐', '🦞', '🦀', '🪼', '🪱', '🐌', '🦋', '🐛', '🐝',
+    '🪲', '🐞', '🦗'
 ];
 
 const PARENT_CATEGORY_ID = '1578459432101355571';
@@ -23,26 +31,16 @@ function toFancyScript(text) {
     return Array.from(text, character => fancyCharacters.get(character) || character).join('');
 }
 
-function resolveEmoji(guild, emojiToken) {
-    const match = /^:([^:]+):$/.exec(emojiToken);
-    if (!match) return emojiToken;
-
-    const emoji = guild.emojis.cache.find(candidate => candidate.name === match[1]);
-    if (!emoji) {
-        throw new Error(`Configured emoji "${match[1]}" was not found in guild ${guild.id}`);
-    }
-    return emoji.toString();
-}
-
-function formatChannelName(option, guild) {
-    return `${resolveEmoji(guild, option.emoji)}${SEPARATOR}${toFancyScript(option.name)}`;
+function formatChannelName(name, emoji) {
+    return `${emoji}${SEPARATOR}${toFancyScript(name)}`;
 }
 
 function chooseChannelName(guild) {
-    const options = CHANNEL_NAME_OPTIONS.map(option => ({
-        ...option,
-        channelName: formatChannelName(option, guild)
-    }));
+    const options = CHANNEL_NAME_OPTIONS.flatMap(name =>
+        CHANNEL_EMOJI_OPTIONS.map(emoji => ({
+            channelName: formatChannelName(name, emoji)
+        }))
+    );
     const occupiedNames = new Set(
         guild.channels.cache
             .filter(channel => channel.parentId === PARENT_CATEGORY_ID)

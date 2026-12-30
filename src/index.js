@@ -18,8 +18,7 @@ const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers,
-        GatewayIntentBits.GuildVoiceStates,
-        GatewayIntentBits.GuildExpressions
+        GatewayIntentBits.GuildVoiceStates
     ]
 });
 
