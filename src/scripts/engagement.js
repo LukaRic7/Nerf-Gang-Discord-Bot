@@ -15,6 +15,32 @@ const {
 
 const COMPONENT_PREFIX = 'engagement:';
 const SAMPLE_INTERVAL_NOTE = '-# The data is sampled each hour on the minute.';
+const SPECIES_POPULATION_LIMITS = Object.freeze({
+    Tyrannosaurus: 15,
+    Allosaurus: 25,
+    Baryonyx: 50,
+    Deinosuchus: 25,
+    Ceratosaurus: 38,
+    Carnotaurus: 38,
+    Dilophosaurus: 45,
+    Omniraptor: 40,
+    Austroraptor: 45,
+    Herrerasaurus: 45,
+    Troodon: 50,
+    Pteranodon: 65,
+    Stegosaurus: 40,
+    Triceratops: 30,
+    Diabloceratops: 44,
+    Maiasaura: 38,
+    Tenontosaurus: 45,
+    Pachycephalosaurus: 50,
+    Dryosaurus: 70,
+    Hypsilophodon: 70,
+    Kentrosaurus: 50,
+    Beipiaosaurus: 70,
+    Gallimimus: 55,
+    Oviraptor: 60
+});
 const GRAPH_PERIODS = [
     ['1 Day', '1d', 1],
     ['1 Week', '1w', 7],
@@ -29,6 +55,9 @@ const PERIOD_BY_VALUE = new Map(GRAPH_PERIODS.map(period => [period.value, perio
 const GRAPH_WIDTH = 1000;
 const GRAPH_HEIGHT = 560;
 const GRAPH_PADDING = { top: 36, right: 36, bottom: 88, left: 94 };
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
 
 function getRequiredChannelId() {
     const channelId = process.env.ENGAGEMENT_CHANNEL_ID?.trim();
@@ -40,25 +69,30 @@ function formatNumber(value) {
     return Number(value || 0).toLocaleString('en-US');
 }
 
-function formatPeakMinute(minute) {
+function formatPeakTimestamp(minute) {
     if (!Number.isInteger(minute)) return 'N/A';
-    const hour = Math.floor(minute / 60);
-    const remainder = minute % 60;
-    return `${String(hour).padStart(2, '0')}:${String(remainder).padStart(2, '0')} UTC`;
+    const today = new Date();
+    const timestamp = Date.UTC(
+        today.getUTCFullYear(),
+        today.getUTCMonth(),
+        today.getUTCDate(),
+        Math.floor(minute / 60),
+        minute % 60
+    );
+    return `<t:${Math.floor(timestamp / 1000)}:t>`;
 }
 
 function createOverviewEmbed(overview) {
     const startedAt = overview.started_at
         ? `<t:${Math.floor(Date.parse(overview.started_at) / 1000)}:R>`
         : '*Not yet started*';
-    const featuredSpecies = overview.species.slice(0, 8);
-    const shares = featuredSpecies.length
-        ? featuredSpecies.map(row =>
-            `${row.species}: ${Number(row.average_share || 0).toFixed(1)}%`).join('\n')
+    const shares = overview.species.length
+        ? overview.species.map(row =>
+            `${row.species}: **${Number(row.average_share || 0).toFixed(1)}%**`).join('\n')
         : '*No species samples yet*';
-    const peaks = featuredSpecies.length
-        ? featuredSpecies.map(row =>
-            `${row.species}: ${formatPeakMinute(row.average_peak_minute)}`).join('\n')
+    const peaks = overview.species.length
+        ? overview.species.map(row =>
+            `${row.species}: ${formatPeakTimestamp(row.average_peak_minute)}`).join('\n')
         : '*No species samples yet*';
 
     return new EmbedBuilder()
@@ -69,7 +103,7 @@ function createOverviewEmbed(overview) {
             '- Click the button below to grab an ephemeral message to play around with.',
             '',
             `The data collection started ${startedAt}`,
-            `Total Samples in dataset: ${formatNumber(overview.sample_count)}`,
+            `Total Samples in dataset: \`${formatNumber(overview.sample_count)}\``,
             SAMPLE_INTERVAL_NOTE
         ].join('\n'))
         .setTimestamp(new Date())
@@ -119,7 +153,40 @@ async function publishEngagementEmbedWithClient(client, database) {
     return message.id;
 }
 
-function createGraph(samples) {
+function getGridlineTimestamps(periodValue, start, end) {
+    const startTime = start.getTime();
+    const endTime = end.getTime();
+    if (periodValue === '1d') {
+        const first = Math.ceil(startTime / HOUR_MS) * HOUR_MS;
+        const ticks = [];
+        for (let time = first; time <= endTime; time += HOUR_MS) ticks.push(time);
+        return ticks;
+    }
+
+    let first = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+    const step = periodValue === '1w' || periodValue === '2w' ? DAY_MS : WEEK_MS;
+    if (step === WEEK_MS) {
+        const daysUntilMonday = (8 - new Date(first).getUTCDay()) % 7;
+        first += daysUntilMonday * DAY_MS;
+    }
+    if (first < startTime) first += step;
+
+    const ticks = [];
+    for (let time = first; time <= endTime; time += step) ticks.push(time);
+    return ticks;
+}
+
+function formatAxisDate(timestamp, periodValue) {
+    const date = new Date(timestamp);
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    if (periodValue === '1d') {
+        return `${month}/${day} ${String(date.getUTCHours()).padStart(2, '0')}:00`;
+    }
+    return `${month}/${day}`;
+}
+
+function createGraph(samples, start, end, periodValue, species) {
     const canvas = createCanvas(GRAPH_WIDTH, GRAPH_HEIGHT);
     const context = canvas.getContext('2d');
     const plot = {
@@ -128,8 +195,13 @@ function createGraph(samples) {
         right: GRAPH_WIDTH - GRAPH_PADDING.right,
         bottom: GRAPH_HEIGHT - GRAPH_PADDING.bottom
     };
-    const maxCount = Math.max(0, ...samples.map(sample => sample.player_count));
-    const yMaximum = Math.max(1, Math.ceil(maxCount / 5) * 5);
+    const startTime = start.getTime();
+    const endTime = end.getTime();
+    const maxCount = samples.reduce(
+        (maximum, sample) => Math.max(maximum, sample.player_count), 0
+    );
+    const populationLimit = SPECIES_POPULATION_LIMITS[species] ?? 0;
+    const yMaximum = Math.max(1, Math.ceil(Math.max(maxCount, populationLimit) / 5) * 5);
 
     context.fillStyle = '#17191f';
     context.fillRect(0, 0, GRAPH_WIDTH, GRAPH_HEIGHT);
@@ -140,7 +212,7 @@ function createGraph(samples) {
     for (let index = 0; index <= 5; index++) {
         const value = yMaximum * index / 5;
         const y = plot.bottom - (plot.bottom - plot.top) * index / 5;
-        context.strokeStyle = '#343741';
+        context.strokeStyle = '#292c34';
         context.lineWidth = 1;
         context.beginPath();
         context.moveTo(plot.left, y);
@@ -148,6 +220,36 @@ function createGraph(samples) {
         context.stroke();
         context.fillStyle = '#c5c8d0';
         context.fillText(formatNumber(value), plot.left - 12, y);
+    }
+
+    const ticks = getGridlineTimestamps(periodValue, start, end);
+    ticks.forEach(timestamp => {
+        const x = plot.left + (plot.right - plot.left) * (timestamp - startTime)
+            / Math.max(1, endTime - startTime);
+        context.strokeStyle = '#343741';
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(x, plot.top);
+        context.lineTo(x, plot.bottom);
+        context.stroke();
+    });
+
+    if (populationLimit > 0) {
+        const y = plot.bottom - (plot.bottom - plot.top) * populationLimit / yMaximum;
+        context.save();
+        context.setLineDash([8, 6]);
+        context.strokeStyle = '#ff4d4f';
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(plot.left, y);
+        context.lineTo(plot.right, y);
+        context.stroke();
+        context.restore();
+        context.font = 'bold 13px sans-serif';
+        context.fillStyle = '#ff4d4f';
+        context.textAlign = 'right';
+        context.textBaseline = y < plot.top + 18 ? 'top' : 'bottom';
+        context.fillText(`Limit: ${populationLimit}`, plot.right - 4, y - 4);
     }
 
     context.strokeStyle = '#b6bbc7';
@@ -161,19 +263,20 @@ function createGraph(samples) {
     context.fillStyle = '#c5c8d0';
     context.textAlign = 'center';
     context.textBaseline = 'top';
-    const firstTime = samples.length ? Date.parse(samples[0].sampled_at) : Date.now();
-    const lastTime = samples.length > 1
-        ? Date.parse(samples[samples.length - 1].sampled_at)
-        : firstTime;
-    for (let index = 0; index <= 4; index++) {
-        const x = plot.left + (plot.right - plot.left) * index / 4;
-        const timestamp = firstTime + (lastTime - firstTime) * index / 4;
-        const date = new Date(timestamp);
-        const label = `${String(date.getUTCMonth() + 1).padStart(2, '0')}/`
-            + `${String(date.getUTCDate()).padStart(2, '0')} `
-            + `${String(date.getUTCHours()).padStart(2, '0')}:00`;
-        context.fillText(label, x, plot.bottom + 12);
-    }
+    context.font = '13px sans-serif';
+    const labelStride = Math.max(1, Math.ceil(ticks.length / 12));
+    ticks.forEach((timestamp, index) => {
+        if (index % labelStride !== 0) return;
+        const x = plot.left + (plot.right - plot.left) * (timestamp - startTime)
+            / Math.max(1, endTime - startTime);
+        if (x < plot.left + 80 || x > plot.right - 80) return;
+        context.fillText(formatAxisDate(timestamp, periodValue), x, plot.bottom + 12);
+    });
+    context.textAlign = 'left';
+    context.fillText(formatAxisDate(startTime, periodValue), plot.left, plot.bottom + 12);
+    context.textAlign = 'right';
+    context.fillText(formatAxisDate(endTime, periodValue), plot.right, plot.bottom + 12);
+
     context.font = 'bold 16px sans-serif';
     context.fillText('Time (UTC)', (plot.left + plot.right) / 2, GRAPH_HEIGHT - 28);
     context.save();
@@ -183,11 +286,11 @@ function createGraph(samples) {
     context.restore();
 
     if (samples.length) {
-        const span = Math.max(1, lastTime - firstTime);
+        const span = Math.max(1, endTime - startTime);
         context.beginPath();
         samples.forEach((sample, index) => {
             const x = plot.left + (plot.right - plot.left)
-                * (Date.parse(sample.sampled_at) - firstTime) / span;
+                * (Date.parse(sample.sampled_at) - startTime) / span;
             const y = plot.bottom - (plot.bottom - plot.top) * sample.player_count / yMaximum;
             if (index === 0) context.moveTo(x, y);
             else context.lineTo(x, y);
@@ -257,7 +360,10 @@ async function createGraphResponse(database, species, periodValue) {
         since.toISOString(),
         until.toISOString()
     );
-    const image = new AttachmentBuilder(createGraph(samples), { name: 'engagement.png' });
+    const image = new AttachmentBuilder(
+        createGraph(samples, since, until, period.value, species),
+        { name: 'engagement.png' }
+    );
     const embed = new EmbedBuilder()
         .setColor(0x5865F2)
         .setTitle(`${species} Population - ${period.label}`)
@@ -314,6 +420,7 @@ async function handleEngagementInteraction(interaction, database) {
 module.exports = {
     createGraph,
     createOverviewEmbed,
+    getGridlineTimestamps,
     handleEngagementInteraction,
     publishEngagementEmbedWithClient
 };
