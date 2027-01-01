@@ -21,8 +21,17 @@ const LEADERBOARDS = {
         emoji: '🔪',
         color: 0xff0000,
         fields: [
-            { name: 'All-time', sourceKey: 'kills_alltime', valueKey: 'kills', rankKey: 'rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'all-time' },
-            { name: 'Monthly', sourceKey: 'kills_monthly', valueKey: 'kills', rankKey: 'rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'monthly' }
+            { name: 'All-time', sourceKey: 'kills_alltime', valueKey: 'kills', rankKey: 'rank', unit: 'kills', period: 'all-time' },
+            { name: 'Monthly', sourceKey: 'kills_monthly', valueKey: 'kills', rankKey: 'rank', unit: 'kills', period: 'monthly' }
+        ]
+    },
+    kd: {
+        title: 'K/D Leaderboard',
+        emoji: '⚔️',
+        color: 0x9b59b6,
+        fields: [
+            { name: 'All-time', sourceKey: 'kd_alltime', valueKey: 'kd', rankKey: 'rank', unit: 'K/D', format: 'ratio', period: 'all-time' },
+            { name: 'Monthly', sourceKey: 'kd_monthly', valueKey: 'kd', rankKey: 'rank', unit: 'K/D', format: 'ratio', period: 'monthly' }
         ]
     },
     nesting: {
@@ -43,6 +52,15 @@ const LEADERBOARDS = {
             { name: 'Weekly', sourceKey: 'playtime_weekly', valueKey: 'minutes', rankKey: 'rank', unit: '', format: 'playtime', period: 'weekly' }
         ]
     },
+    survival: {
+        title: 'Survival Leaderboard',
+        emoji: '🦖',
+        color: 0x20c997,
+        fields: [
+            { name: 'All-time', sourceKey: 'survival_alltime', valueKey: 'survival_minutes', rankKey: 'rank', unit: '', format: 'playtime', detailKey: 'dino_type', period: 'all-time' },
+            { name: 'Weekly', sourceKey: 'survival_weekly', valueKey: 'survival_minutes', rankKey: 'rank', unit: '', format: 'playtime', detailKey: 'dino_type', period: 'weekly' }
+        ]
+    },
     wealth: {
         title: 'Wealth Leaderboard',
         emoji: '💰',
@@ -55,12 +73,16 @@ const LEADERBOARDS = {
 };
 
 const SOURCE_TABLES = {
-    kills_alltime: { table: 'kills_alltime', kdTable: 'kd_alltime' },
-    kills_monthly: { table: 'kills_monthly', kdTable: 'kd_monthly' },
+    kills_alltime: { table: 'kills_alltime' },
+    kills_monthly: { table: 'kills_monthly' },
+    kd_alltime: { table: 'kd_alltime' },
+    kd_monthly: { table: 'kd_monthly' },
     nesting_alltime: { table: 'nesting_alltime' },
     nesting_weekly: { table: 'nesting_weekly' },
     playtime_alltime: { table: 'playtime_alltime' },
     playtime_weekly: { table: 'playtime_weekly' },
+    survival_alltime: { table: 'survival_alltime' },
+    survival_weekly: { table: 'survival_weekly' },
     bones: { table: 'bones_leaderboard' },
     meat: { table: 'meat_leaderboard' }
 };
@@ -117,21 +139,12 @@ async function readLeaderboards() {
         const rows = {};
 
         for (const [sourceKey, source] of Object.entries(SOURCE_TABLES)) {
-            const kdJoin = source.kdTable
-                ? `LEFT JOIN "${source.kdTable}" kd ON kd.player_id = l.player_id`
-                : '';
-            const kdColumn = source.kdTable
-                ? `, COALESCE(kd.kd,
-                    CASE WHEN l.deaths = 0 THEN CAST(l.kills AS REAL)
-                    ELSE CAST(l.kills AS REAL) / l.deaths END) AS kd_ratio`
-                : '';
             rows[sourceKey] = await all(database, `
                 SELECT l.*,
                        p.discord_id AS resolved_discord_id,
-                       p.discord_name, p.steam_name${kdColumn}
+                       p.discord_name, p.steam_name
                 FROM "${source.table}" l
                 JOIN players p ON p.id = l.player_id
-                ${kdJoin}
                 WHERE NULLIF(TRIM(p.discord_id), '') IS NOT NULL
                 ORDER BY l.rank ASC
             `);
@@ -153,6 +166,13 @@ function formatPlaytime(minutes) {
     const remainder = total % 60;
     if (hours > 0) return `${formatNumber(hours)}h ${remainder}m`;
     return `${remainder}m`;
+}
+
+function formatRatio(value) {
+    return Number(value || 0).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
 }
 
 function escapeMarkdown(value) {
@@ -198,17 +218,18 @@ function formatRows(rows, field) {
             : ` (#${formatNumber(row[field.rankKey])})`;
         let value = formatNumber(row[field.valueKey]);
         if (field.format === 'playtime') value = formatPlaytime(row[field.valueKey]);
+        if (field.format === 'ratio') value = formatRatio(row[field.valueKey]);
         let detail = '';
         if (field.babyKeys) {
             const babyKey = field.babyKeys.find(key => row[key] != null);
             const babies = Number(row[babyKey] || 0);
             detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
         }
-        if (field.ratioKey) {
-            const ratio = Number(row[field.ratioKey] || 0);
-            detail = ` (${ratio.toFixed(2)} kdr)`;
+        if (field.detailKey && row[field.detailKey]) {
+            detail = ` (${escapeMarkdown(row[field.detailKey])})`;
         }
-        return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value} ${field.unit}${detail}`;
+        const unit = field.unit ? ` ${field.unit}` : '';
+        return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value}${unit}${detail}`;
     }).join('\n');
 }
 
@@ -222,6 +243,15 @@ function parseDatabaseTimestamp(value) {
         timestamp = Date.parse(`${trimmed.replace(' ', 'T')}Z`);
     }
     return timestamp;
+}
+
+function formatDatabaseTime(value) {
+    const timestamp = parseDatabaseTimestamp(value);
+    if (!Number.isFinite(timestamp)) return 'unavailable';
+    const date = new Date(timestamp);
+    const hours = String(date.getUTCHours()).padStart(2, '0');
+    const minutes = String(date.getUTCMinutes()).padStart(2, '0');
+    return `${hours}:${minutes} UTC`;
 }
 
 function getPeriodStartMs(period, now = Date.now()) {
@@ -285,10 +315,7 @@ async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = gu
     }
 
     const footerText = config.fields.map(field => {
-        const updatedAt = leaderboard.statuses[field.sourceKey];
-        const parsed = parseDatabaseTimestamp(updatedAt);
-        const formatted = Number.isFinite(parsed) ? new Date(parsed).toISOString() : 'unavailable';
-        return `${field.name} updated: ${formatted}`;
+        return `${field.name} updated: ${formatDatabaseTime(leaderboard.statuses[field.sourceKey])}`;
     }).join(' • ');
     const embed = new EmbedBuilder()
         .setTitle(`${config.emoji} ${config.title}`)

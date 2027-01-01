@@ -35,6 +35,17 @@ function storeMessageIds(updates) {
         filePath,
         `${JSON.stringify({ ...readStoredMessageIds(), ...updates }, null, 2)}\n`
     );
+
+    for (const legacyFile of [
+        path.join(path.dirname(filePath), 'leaderboard_message_ids.json'),
+        path.join(path.dirname(filePath), 'role_picker_message_id.json')
+    ]) {
+        try {
+            fs.unlinkSync(legacyFile);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
 }
 
 module.exports = {
