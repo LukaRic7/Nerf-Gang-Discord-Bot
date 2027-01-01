@@ -16,6 +16,10 @@ const {
     handleRolePickerInteraction,
     publishRolePickerWithClient
 } = require('./scripts/publish_role_picker.js');
+const {
+    handleInteraction: handleRecordsInteraction,
+    publishRecordsEmbedWithClient
+} = require('./scripts/records.js');
 const dynamicVoice = require('./scripts/dynamic_voice.js');
 
 // Create the client instance
@@ -34,22 +38,27 @@ for (const filePath of fs.readdirSync(path.join(__dirname, "user_commands"))) {
 	client.commands.set(command.data.name, command);
 }
 
-let leaderboardRefreshRunning = false;
+let publishedMessagesRefreshRunning = false;
 let leaderboardRefreshStarted = false;
 let databaseManager;
 let stopApiRefresh = () => {};
-async function refreshLeaderboards() {
-    if (leaderboardRefreshRunning) return;
-    leaderboardRefreshRunning = true;
-    console.log('[Leaderboard] Starting refresh...');
+async function refreshPublishedMessages() {
+    if (publishedMessagesRefreshRunning) return;
+    publishedMessagesRefreshRunning = true;
+    console.log('[Bot] Updating database-backed messages...');
     try {
         await publishAllWithClient(client);
-        console.log('[Leaderboard] Refresh completed.');
     } catch (error) {
         console.error('[Leaderboard] Failed to publish:', error);
-    } finally {
-        leaderboardRefreshRunning = false;
     }
+    try {
+        await publishRecordsEmbedWithClient(client, client.db);
+    } catch (error) {
+        console.error('[Records] Failed to publish:', error);
+    } finally {
+        publishedMessagesRefreshRunning = false;
+    }
+    console.log('[Bot] Database-backed message update completed.');
 }
 
 async function startLeaderboardRefresh() {
@@ -63,9 +72,9 @@ async function startLeaderboardRefresh() {
     }
     stopApiRefresh = startScheduledRefresh(client.db, {
         refreshImmediately: false,
-        onRefresh: refreshLeaderboards
+        onRefresh: refreshPublishedMessages
     });
-    await refreshLeaderboards();
+    await refreshPublishedMessages();
     try {
         await publishRolePickerWithClient(client);
     } catch (error) {
@@ -86,6 +95,27 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
+    if (interaction.customId?.startsWith('records:')) {
+        try {
+            await handleRecordsInteraction(interaction, interaction.client.db);
+        } catch (error) {
+            console.error('[Records] Interaction failed:', error);
+            const response = {
+                content: 'The records request could not be completed. Please try again later.',
+                embeds: [],
+                components: []
+            };
+            if (interaction.deferred) {
+                await interaction.editReply(response);
+            } else if (interaction.replied) {
+                await interaction.followUp({ ...response, flags: MessageFlags.Ephemeral });
+            } else {
+                await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+            }
+        }
+        return;
+    }
+
     try {
         if (await handleRolePickerInteraction(interaction)) return;
     } catch (error) {

@@ -30,6 +30,45 @@ const LEADERBOARD_TABLES = {
     bones: { table: 'bones_leaderboard', fields: ['rank', 'bones'] }
 };
 
+const PLAYER_LEADERBOARD_TABLES = [
+    { label: 'Kills — All-time', table: 'kills_alltime', value: 'kills', unit: 'kills' },
+    { label: 'Kills — Monthly', table: 'kills_monthly', value: 'kills', unit: 'kills' },
+    { label: 'K/D — All-time', table: 'kd_alltime', value: 'kd', format: 'ratio' },
+    { label: 'K/D — Monthly', table: 'kd_monthly', value: 'kd', format: 'ratio' },
+    {
+        label: 'Nesting — All-time',
+        table: 'nesting_alltime',
+        value: 'points',
+        unit: 'points',
+        detail: 'babies'
+    },
+    {
+        label: 'Nesting — Weekly',
+        table: 'nesting_weekly',
+        value: 'points',
+        unit: 'points',
+        detail: 'babies'
+    },
+    { label: 'Playtime — All-time', table: 'playtime_alltime', value: 'minutes', format: 'duration' },
+    { label: 'Playtime — Weekly', table: 'playtime_weekly', value: 'minutes', format: 'duration' },
+    {
+        label: 'Survival — All-time',
+        table: 'survival_alltime',
+        value: 'survival_minutes',
+        format: 'duration',
+        detail: 'dino_type'
+    },
+    {
+        label: 'Survival — Weekly',
+        table: 'survival_weekly',
+        value: 'survival_minutes',
+        format: 'duration',
+        detail: 'dino_type'
+    },
+    { label: 'Bones', table: 'bones_leaderboard', value: 'bones', unit: 'bones' },
+    { label: 'Meat', table: 'meat_leaderboard', value: 'meat', unit: 'meat' }
+];
+
 const SCHEMA = `
     CREATE TABLE IF NOT EXISTS players (
         id INTEGER PRIMARY KEY,
@@ -161,6 +200,10 @@ const SCHEMA = `
         ON engagement_samples(fetched_at);
     CREATE INDEX IF NOT EXISTS idx_notes_author ON notes(author_discord_id);
     CREATE INDEX IF NOT EXISTS idx_notes_recipient ON notes(recipient_id);
+    CREATE INDEX IF NOT EXISTS idx_players_steam_name_nocase
+        ON players(steam_name COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_players_discord_name_nocase
+        ON players(discord_name COLLATE NOCASE);
 `;
 
 function normalizeId(value) {
@@ -430,6 +473,159 @@ class DatabaseManager {
             FROM leaderboard_status
             ORDER BY leaderboard_key
         `);
+    }
+
+    async getRecordsSummary() {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const counts = await this.db.get(`
+            SELECT
+                COUNT(*) AS player_count,
+                (SELECT COUNT(*) FROM notes WHERE is_positive = 1) AS positive_note_count,
+                (SELECT COUNT(*) FROM notes WHERE is_positive = 0) AS negative_note_count
+            FROM players
+        `);
+        const lastNoteAuthor = await this.db.get(`
+            SELECT a.discord_displayname, a.discord_username
+            FROM notes n
+            JOIN note_authors a ON a.discord_id = n.author_discord_id
+            ORDER BY n.created_at DESC, n.id DESC
+            LIMIT 1
+        `);
+        return { ...counts, lastNoteAuthor: lastNoteAuthor || null };
+    }
+
+    async searchPlayers(criteria) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        if (!criteria || typeof criteria !== 'object') {
+            throw new Error('Player search criteria are required');
+        }
+        const searchableFields = [
+            ['steam_name', criteria.steamName],
+            ['steam_id', criteria.steamId],
+            ['discord_name', criteria.discordName],
+            ['discord_id', criteria.discordId]
+        ];
+        const conditions = [];
+        const parameters = [];
+        for (const [column, rawValue] of searchableFields) {
+            if (typeof rawValue !== 'string' || !rawValue.trim()) continue;
+            conditions.push(`p."${column}" COLLATE NOCASE = ?`);
+            parameters.push(rawValue.trim());
+        }
+        if (conditions.length === 0) {
+            throw new Error('At least one player search field is required');
+        }
+        return this.db.all(`
+            SELECT p.*,
+                   (SELECT COUNT(*) FROM notes n WHERE n.recipient_id = p.id) AS note_count
+            FROM players p
+            WHERE ${conditions.join(' OR ')}
+            ORDER BY p.steam_name COLLATE NOCASE, p.discord_name COLLATE NOCASE, p.id
+        `, parameters);
+    }
+
+    async getPlayerProfile(playerId) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const id = Number(playerId);
+        if (!Number.isSafeInteger(id) || id < 1) return null;
+        const player = await this.db.get('SELECT * FROM players WHERE id = ?', [id]);
+        if (!player) return null;
+
+        const notes = await this.db.all(`
+            SELECT n.id, n.author_discord_id, n.message, n.is_positive, n.created_at,
+                   a.discord_displayname AS author_displayname,
+                   a.discord_username AS author_username
+            FROM notes n
+            LEFT JOIN note_authors a ON a.discord_id = n.author_discord_id
+            WHERE n.recipient_id = ?
+            ORDER BY n.created_at DESC, n.id DESC
+        `, [id]);
+        const leaderboards = [];
+        for (const source of PLAYER_LEADERBOARD_TABLES) {
+            const detailColumn = source.detail
+                ? `, "${source.detail}" AS detail`
+                : '';
+            const result = await this.db.get(`
+                SELECT rank, "${source.value}" AS value${detailColumn}
+                FROM "${source.table}"
+                WHERE player_id = ?
+            `, [id]);
+            if (result) {
+                leaderboards.push({
+                    label: source.label,
+                    format: source.format || 'number',
+                    unit: source.unit || '',
+                    ...result
+                });
+            }
+        }
+        return { player, notes, leaderboards };
+    }
+
+    async addNote({
+        authorDiscordId,
+        authorDisplayName,
+        authorUsername,
+        playerId,
+        message,
+        isPositive
+    }) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const discordId = normalizeId(authorDiscordId);
+        const id = Number(playerId);
+        const note = typeof message === 'string' ? message.trim() : '';
+        if (!discordId) throw new Error('A Discord author ID is required');
+        if (!Number.isSafeInteger(id) || id < 1) throw new Error('A valid player ID is required');
+        if (note.length < 1 || note.length > 300) {
+            throw new Error('Notes must be between 1 and 300 characters');
+        }
+        if (typeof isPositive !== 'boolean') throw new Error('Note polarity must be positive or negative');
+
+        return this.runTransaction(async () => {
+            const player = await this.db.get('SELECT id FROM players WHERE id = ?', [id]);
+            if (!player) throw new Error(`Player ${id} was not found`);
+            await this.db.run(`
+                INSERT INTO note_authors (
+                    discord_id, discord_displayname, discord_username, last_note_at
+                ) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(discord_id) DO UPDATE SET
+                    discord_displayname = excluded.discord_displayname,
+                    discord_username = excluded.discord_username,
+                    last_note_at = CURRENT_TIMESTAMP
+            `, [
+                discordId,
+                authorDisplayName || null,
+                authorUsername || null
+            ]);
+            const result = await this.db.run(`
+                INSERT INTO notes (
+                    author_discord_id, recipient_id, message, is_positive
+                ) VALUES (?, ?, ?, ?)
+            `, [discordId, id, note, Number(isPositive)]);
+            return result.lastID;
+        });
+    }
+
+    async deleteNote(noteId, requesterDiscordId, canModerate = false, recipientId = null) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const id = Number(noteId);
+        const requesterId = normalizeId(requesterDiscordId);
+        if (!Number.isSafeInteger(id) || id < 1 || !requesterId) return false;
+
+        return this.runTransaction(async () => {
+            const note = await this.db.get(`
+                SELECT author_discord_id, recipient_id
+                FROM notes
+                WHERE id = ?
+            `, [id]);
+            if (!note
+                || (recipientId !== null && note.recipient_id !== Number(recipientId))
+                || (!canModerate && note.author_discord_id !== requesterId)) {
+                return false;
+            }
+            await this.db.run('DELETE FROM notes WHERE id = ?', [id]);
+            return true;
+        });
     }
 
     async close() {
