@@ -5,8 +5,7 @@ const path = require('path');
 const CommandDeployer = require('./utils/deploy_commands.js');
 const {
     publishAllWithClient,
-    getDatabasePath,
-    UPDATE_INTERVAL_MS
+    getDatabasePath
 } = require('./scripts/publish_leaderboards.js');
 const DatabaseManager = require('./utils/database.js');
 const {
@@ -62,15 +61,16 @@ async function startLeaderboardRefresh() {
     } catch (error) {
         console.error('[Nerf API] Initial refresh failed:', error);
     }
-    stopApiRefresh = startScheduledRefresh(client.db, { refreshImmediately: false });
+    stopApiRefresh = startScheduledRefresh(client.db, {
+        refreshImmediately: false,
+        onRefresh: refreshLeaderboards
+    });
     await refreshLeaderboards();
     try {
         await publishRolePickerWithClient(client);
     } catch (error) {
         console.error('[Role Picker] Failed to publish:', error);
     }
-    const refreshTimer = setInterval(refreshLeaderboards, UPDATE_INTERVAL_MS);
-    refreshTimer.unref?.();
 }
 
 // Discord.js v14 uses clientReady for a fully initialized client.

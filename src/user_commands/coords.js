@@ -422,7 +422,7 @@ async function handleInteraction(interaction) {
                 label: 'Paste your in-game coordinates',
                 component: new TextInputBuilder({
                     custom_id: 'coordinates',
-                    placeholder: '343,701.275, -332,058.608, 43,038.246',
+                    placeholder: '123,123.123, -456,456.456, 789,789.789',
                     style: TextInputStyle.Short,
                     required: true
                 }).toJSON()
@@ -490,7 +490,7 @@ async function handleInteraction(interaction) {
 module.exports = {
     data: new SlashCommandBuilder()
         .setName('coords')
-        .setDescription('Show your location on the world map.')
+        .setDescription('Show your location on the world map. Other people can add their location later on.')
         .addStringOption(option => option
             .setName('coordnates')
             .setDescription('Paste coordinates from ingame.')
@@ -509,7 +509,7 @@ module.exports = {
             const embed = new EmbedBuilder()
                 .setColor(0xff0000)
                 .setTitle('Invalid coordinates')
-                .setDescription('Could not parse those coordinates. Paste Z, X, Y coordinates, for example: `343,701.275, -332,058.608, 43,038.246`.');
+                .setDescription('Could not parse those coordinates. Paste Z, X, Y coordinates, for example: `123,123.123, -456,456.456, 789,789.789`.');
             return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
 

@@ -255,7 +255,10 @@ function millisecondsUntilNextHour() {
     return HOUR_MS - (Date.now() % HOUR_MS);
 }
 
-function startScheduledRefresh(db, { refreshImmediately = true } = {}) {
+function startScheduledRefresh(db, {
+    refreshImmediately = true,
+    onRefresh = null
+} = {}) {
     let stopped = false;
     let timer;
     let refreshInProgress = false;
@@ -267,9 +270,17 @@ function startScheduledRefresh(db, { refreshImmediately = true } = {}) {
         }
         refreshInProgress = true;
         try {
-            await refreshDatabase(db);
-        } catch (error) {
-            console.error('[Nerf API] Hourly refresh failed:', error);
+            try {
+                await refreshDatabase(db);
+            } catch (error) {
+                console.error('[Nerf API] Hourly refresh failed:', error);
+                return;
+            }
+            try {
+                if (onRefresh) await onRefresh();
+            } catch (error) {
+                console.error('[Leaderboard] Post-refresh publish failed:', error);
+            }
         } finally {
             refreshInProgress = false;
         }

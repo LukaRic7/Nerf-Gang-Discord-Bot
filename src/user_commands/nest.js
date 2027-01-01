@@ -164,7 +164,7 @@ module.exports = {
         )
         .addStringOption(option => option
             .setName('nestcode')
-            .setDescription('A four-letter nest code.')
+            .setDescription('The four-letter nest code.')
             .setRequired(true)
         )
         .addStringOption(option => option
@@ -222,7 +222,7 @@ module.exports = {
                 const embed = new EmbedBuilder()
                     .setColor(0xff0000)
                     .setTitle('Invalid coordinates')
-                    .setDescription('Could not parse those coordinates. Paste Z, X, Y coordinates, for example: `343,701.275, -332,058.608, 43,038.246`.');
+                    .setDescription('Could not parse those coordinates. Paste Z, X, Y coordinates, for example: `123,123.123, -456,456.456, 789,789.789`.');
                 return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
             }
             if (coordinates.x < -502000 || coordinates.x > 602000
