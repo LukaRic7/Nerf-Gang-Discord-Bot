@@ -233,25 +233,6 @@ class DatabaseManager {
         }
 
         if (!existing) {
-            const nameType = entry.name_type === 'discord' ? 'discord_name' : 'steam_name';
-            const name = player[nameType];
-            if (name) {
-                const candidates = await this.db.all(
-                    `SELECT * FROM players WHERE "${nameType}" = ? COLLATE NOCASE`,
-                    [name]
-                );
-                if (candidates.length === 1) {
-                    const candidate = candidates[0];
-                    const steamConflict = steamId && candidate.steam_id
-                        && candidate.steam_id !== steamId;
-                    const discordConflict = discordId && candidate.discord_id
-                        && candidate.discord_id !== discordId;
-                    if (!steamConflict && !discordConflict) existing = candidate;
-                }
-            }
-        }
-
-        if (!existing) {
             const result = await this.db.run(`
                 INSERT INTO players (
                     steam_id, steam_name, discord_id, discord_name, discord_avatar_url
