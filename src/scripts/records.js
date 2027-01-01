@@ -17,6 +17,7 @@ const {
 } = require('../utils/message_ids');
 
 const COMPONENT_PREFIX = 'records:';
+const RECORDS_EMBED_COLOR = 0x5865F2;
 const PLAYER_PAGE_SIZE = 10;
 const NOTE_PAGE_SIZE = 8;
 const SESSION_TTL_MS = 15 * 60 * 1000;
@@ -260,6 +261,7 @@ function createCandidateView(session) {
         ...pageCandidates.map((player, index) => candidateDescription(player, start + index))
     ].join('\n');
     const embed = new EmbedBuilder()
+        .setColor(RECORDS_EMBED_COLOR)
         .setTitle(`Multiple players found (${formatNumber(session.players.length)})`)
         .setDescription(description);
 
@@ -303,6 +305,7 @@ function createPolarityView(userId, playerId, note) {
         note
     });
     const embed = new EmbedBuilder()
+        .setColor(RECORDS_EMBED_COLOR)
         .setTitle('Classify this note')
         .setDescription(`Choose whether this note describes a positive or negative experience.\n\n> ${escapeMarkdown(truncate(note, 800))}`);
     return {
@@ -397,11 +400,57 @@ function createPlayerEmbed(profile, page = 0) {
     }
 
     const embed = new EmbedBuilder()
+        .setColor(RECORDS_EMBED_COLOR)
         .setTitle('👤 Player Profile')
         .setDescription(description)
         .addFields(fields);
     if (player.discord_avatar_url) embed.setThumbnail(player.discord_avatar_url);
     return embed;
+}
+
+function createPlayerNotFoundView(userId, criteria, note) {
+    const sessionId = createSession(userId, {
+        kind: 'create-player',
+        criteria,
+        note
+    });
+    const identity = [
+        criteria.steamName.trim()
+            ? `**Steam name:** ${escapeMarkdown(criteria.steamName.trim())}`
+            : null,
+        criteria.steamId.trim()
+            ? `**Steam ID:** ${inlineId(criteria.steamId.trim())}`
+            : null,
+        criteria.discordName.trim()
+            ? `**Discord name:** ${escapeMarkdown(criteria.discordName.trim())}`
+            : null,
+        criteria.discordId.trim()
+            ? `**Discord ID:** ${inlineId(criteria.discordId.trim())}`
+            : null
+    ].filter(Boolean);
+    const embed = new EmbedBuilder()
+        .setColor(RECORDS_EMBED_COLOR)
+        .setTitle('Player Not Found')
+        .setDescription([
+            'No player matches the information you provided.',
+            'Would you like to create a player with these details and continue writing your note?',
+            '',
+            ...identity
+        ].join('\n'));
+
+    return {
+        embeds: [embed],
+        components: [new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId(`${COMPONENT_PREFIX}create-player:${sessionId}`)
+                .setLabel('Yes, continue')
+                .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+                .setCustomId(`${COMPONENT_PREFIX}cancel-create-player:${sessionId}`)
+                .setLabel('Cancel')
+                .setStyle(ButtonStyle.Secondary)
+        )]
+    };
 }
 
 function createProfilePayload(profile, userId, page = 0, sessionId = null) {
@@ -566,6 +615,11 @@ async function submitSearch(interaction, database, action) {
 
     const players = await database.searchPlayers(criteria);
     if (players.length === 0) {
+        if (action === 'write') {
+            return interaction.editReply(
+                createPlayerNotFoundView(interaction.user.id, criteria, note)
+            );
+        }
         return interaction.editReply({
             content: 'No matching players were found.',
             embeds: [],
@@ -600,6 +654,32 @@ async function handleButton(interaction, database) {
     if (['lookup', 'write', 'delete'].includes(action) && parts.length === 2) {
         await interaction.showModal(createSearchModal(action));
         return true;
+    }
+
+    if (action === 'create-player' || action === 'cancel-create-player') {
+        const [, , sessionId] = parts;
+        const session = await getSessionForInteraction(interaction, sessionId);
+        if (!session || session.kind !== 'create-player') return true;
+        await interaction.deferUpdate();
+        if (action === 'cancel-create-player') {
+            removeSession(sessionId);
+            return interaction.editReply({
+                content: 'Note cancelled. No player or note was created.',
+                embeds: [],
+                components: []
+            });
+        }
+
+        try {
+            const playerId = await database.createPlayerFromRecords(session.criteria);
+            removeSession(sessionId);
+            return interaction.editReply(
+                createPolarityView(interaction.user.id, playerId, session.note)
+            );
+        } catch (error) {
+            removeSession(sessionId);
+            throw error;
+        }
     }
 
     if (action === 'candidate-page') {

@@ -184,3 +184,55 @@ test('records lookup, summary, profiles, and note deletion stay scoped to the se
         fs.rmSync(directory, { recursive: true, force: true });
     }
 });
+
+test('records-created usernames never link by name, while explicit IDs allow API enrichment', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nerf-records-identity-'));
+    const database = new DatabaseManager(path.join(directory, 'database.db'));
+
+    try {
+        await database.init();
+        const nameOnlyId = await database.createPlayerFromRecords({
+            steamName: 'Dave',
+            steamId: '',
+            discordName: '',
+            discordId: ''
+        });
+        const apiDaveId = await database.resolvePlayer(
+            createEntry('steam-dave-api', 'Dave', 'discord-dave-api', {})
+        );
+
+        assert.notEqual(apiDaveId, nameOnlyId);
+        const nameOnlyPlayer = await database.db.get(
+            'SELECT steam_id, steam_name, discord_id FROM players WHERE id = ?',
+            [nameOnlyId]
+        );
+        assert.deepEqual(nameOnlyPlayer, {
+            steam_id: null,
+            steam_name: 'Dave',
+            discord_id: null
+        });
+
+        const idOnlyId = await database.createPlayerFromRecords({
+            steamName: '',
+            steamId: 'steam-future',
+            discordName: '',
+            discordId: ''
+        });
+        const enrichedId = await database.resolvePlayer(
+            createEntry('steam-future', 'Future Name', 'discord-future', {})
+        );
+        assert.equal(enrichedId, idOnlyId);
+        const enrichedPlayer = await database.db.get(
+            'SELECT steam_name, discord_id, discord_name FROM players WHERE id = ?',
+            [idOnlyId]
+        );
+        assert.deepEqual(enrichedPlayer, {
+            steam_name: 'Future Name',
+            discord_id: 'discord-future',
+            discord_name: 'Future Name'
+        });
+    } finally {
+        await database.close();
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});

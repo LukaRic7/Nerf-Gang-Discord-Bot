@@ -319,6 +319,60 @@ class DatabaseManager {
         return existing.id;
     }
 
+    async createPlayerFromRecords(criteria) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        if (!criteria || typeof criteria !== 'object') {
+            throw new Error('Player identity details are required');
+        }
+        const steamId = normalizeId(criteria.steamId);
+        const discordId = normalizeId(criteria.discordId);
+        const steamName = typeof criteria.steamName === 'string'
+            ? criteria.steamName.trim() || null
+            : null;
+        const discordName = typeof criteria.discordName === 'string'
+            ? criteria.discordName.trim() || null
+            : null;
+        if (!steamId && !discordId && !steamName && !discordName) {
+            throw new Error('At least one player identity field is required');
+        }
+
+        return this.runTransaction(async () => {
+            const steamMatch = steamId
+                ? await this.db.get('SELECT * FROM players WHERE steam_id = ?', [steamId])
+                : null;
+            const discordMatch = discordId
+                ? await this.db.get('SELECT * FROM players WHERE discord_id = ?', [discordId])
+                : null;
+            if (steamMatch && discordMatch && steamMatch.id !== discordMatch.id) {
+                throw new Error('The provided Steam and Discord IDs belong to different players');
+            }
+
+            const existing = steamMatch || discordMatch;
+            if (existing) {
+                const updates = {};
+                if (!existing.steam_id && steamId) updates.steam_id = steamId;
+                if (!existing.discord_id && discordId) updates.discord_id = discordId;
+                if (!existing.steam_name && steamName) updates.steam_name = steamName;
+                if (!existing.discord_name && discordName) updates.discord_name = discordName;
+                const fields = Object.keys(updates);
+                if (fields.length > 0) {
+                    await this.db.run(
+                        `UPDATE players SET ${fields.map(field => `"${field}" = ?`).join(', ')} WHERE id = ?`,
+                        [...fields.map(field => updates[field]), existing.id]
+                    );
+                }
+                return existing.id;
+            }
+
+            const result = await this.db.run(`
+                INSERT INTO players (
+                    steam_id, steam_name, discord_id, discord_name
+                ) VALUES (?, ?, ?, ?)
+            `, [steamId, steamName, discordId, discordName]);
+            return result.lastID;
+        });
+    }
+
     async replaceLeaderboard(sourceKey, entries, fetchedAt = new Date().toISOString()) {
         const source = LEADERBOARD_TABLES[sourceKey];
         if (!source) throw new Error(`Unknown leaderboard source: ${sourceKey}`);

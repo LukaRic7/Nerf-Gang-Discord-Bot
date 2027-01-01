@@ -25,6 +25,7 @@ test('records overview shows database counts and the latest note author', () => 
     const embed = createMainEmbed(summary).toJSON();
 
     assert.equal(embed.title, '🗃️ Records - Diginal Notebook');
+    assert.equal(embed.color, undefined);
     assert.match(embed.description, /Luka Jacobsen/);
     assert.match(embed.fields[0].value, /\+ Positive: 12/);
     assert.match(embed.fields[0].value, /- Negative: 102/);
@@ -94,6 +95,65 @@ test('player profiles use compact identity, ordered leaderboard, and note layout
     assert.equal(embed.thumbnail.url, 'https://cdn.discordapp.com/avatars/user/avatar.png');
     assert.equal(embed.fields[0].name, 'Note 1 - 01/01/2027 08:15 - Luka Jacobsen');
     assert.equal(embed.fields[0].value, '```diff\n+ This is a positive note\n```');
+    assert.equal(embed.color, 0x5865F2);
+});
+
+test('writing for a missing player asks before creating and keeps the submitted identity and note', async () => {
+    const criteria = {
+        steamName: 'New Player',
+        steamId: '76561198000000000',
+        discordName: '',
+        discordId: ''
+    };
+    let response;
+    let playerCriteria;
+    const database = {
+        searchPlayers: async () => [],
+        createPlayerFromRecords: async value => {
+            playerCriteria = value;
+            return 42;
+        }
+    };
+    const submitInteraction = {
+        customId: 'records:modal:write',
+        user: { id: 'writer' },
+        fields: {
+            getTextInputValue: id => ({
+                steam_name: criteria.steamName,
+                steam_id: criteria.steamId,
+                discord_name: '',
+                discord_id: '',
+                note: 'A note for the new player'
+            })[id]
+        },
+        isButton: () => false,
+        isModalSubmit: () => true,
+        isStringSelectMenu: () => false,
+        deferReply: async () => {},
+        editReply: async value => { response = value; }
+    };
+
+    await handleInteraction(submitInteraction, database);
+    assert.equal(response.embeds[0].data.title, 'Player Not Found');
+    assert.equal(response.embeds[0].data.color, 0x5865F2);
+    assert.match(response.embeds[0].data.description, /create a player with these details/);
+    assert.equal(response.components[0].components[0].data.label, 'Yes, continue');
+
+    const confirmInteraction = {
+        customId: response.components[0].components[0].data.custom_id,
+        user: { id: 'writer' },
+        isButton: () => true,
+        isModalSubmit: () => false,
+        isStringSelectMenu: () => false,
+        deferUpdate: async () => {},
+        editReply: async value => { response = value; }
+    };
+    await handleInteraction(confirmInteraction, database);
+
+    assert.deepEqual(playerCriteria, criteria);
+    assert.match(response.embeds[0].data.description, /A note for the new player/);
+    assert.equal(response.embeds[0].data.color, 0x5865F2);
+    assert.equal(response.components[0].components.length, 2);
 });
 
 test('records search modals require at least one optional identity field and require a note when writing', async () => {
@@ -160,6 +220,7 @@ test('multiple records matches show identifying details and per-player choices',
     assert.match(response.embeds[0].data.title, /Multiple players found \(2\)/);
     assert.match(response.embeds[0].data.description, /`S` means Steam name\/ID; `D` means Discord name\/ID/);
     assert.match(response.embeds[0].data.description, /steam-1/);
+    assert.equal(response.embeds[0].data.color, 0x5865F2);
     assert.equal(response.components[0].components.length, 2);
     assert.match(response.components[0].components[0].data.label, /S: Dave \/ D: Dave#1000/);
     assert.match(response.components[0].components[1].data.label, /S: Dave \/ D: —/);
