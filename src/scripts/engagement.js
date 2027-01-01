@@ -1,0 +1,319 @@
+const { createCanvas } = require('@napi-rs/canvas');
+const {
+    ActionRowBuilder,
+    AttachmentBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    EmbedBuilder,
+    MessageFlags,
+    StringSelectMenuBuilder
+} = require('discord.js');
+const {
+    readStoredMessageIds,
+    storeMessageIds
+} = require('../utils/message_ids');
+
+const COMPONENT_PREFIX = 'engagement:';
+const SAMPLE_INTERVAL_NOTE = '-# The data is sampled each hour on the minute.';
+const GRAPH_PERIODS = [
+    ['1 Day', '1d', 1],
+    ['1 Week', '1w', 7],
+    ['2 Weeks', '2w', 14],
+    ['1 Month', '1m', 30],
+    ['1 Quarter', '1q', 90],
+    ['2 Quarters', '2q', 180],
+    ['3 Quarters', '3q', 270],
+    ['1 Year', '1y', 365]
+].map(([label, value, days]) => ({ label, value, days }));
+const PERIOD_BY_VALUE = new Map(GRAPH_PERIODS.map(period => [period.value, period]));
+const GRAPH_WIDTH = 1000;
+const GRAPH_HEIGHT = 560;
+const GRAPH_PADDING = { top: 36, right: 36, bottom: 88, left: 94 };
+
+function getRequiredChannelId() {
+    const channelId = process.env.ENGAGEMENT_CHANNEL_ID?.trim();
+    if (!channelId) throw new Error('Missing ENGAGEMENT_CHANNEL_ID environment variable');
+    return channelId;
+}
+
+function formatNumber(value) {
+    return Number(value || 0).toLocaleString('en-US');
+}
+
+function formatPeakMinute(minute) {
+    if (!Number.isInteger(minute)) return 'N/A';
+    const hour = Math.floor(minute / 60);
+    const remainder = minute % 60;
+    return `${String(hour).padStart(2, '0')}:${String(remainder).padStart(2, '0')} UTC`;
+}
+
+function createOverviewEmbed(overview) {
+    const startedAt = overview.started_at
+        ? `<t:${Math.floor(Date.parse(overview.started_at) / 1000)}:R>`
+        : '*Not yet started*';
+    const featuredSpecies = overview.species.slice(0, 8);
+    const shares = featuredSpecies.length
+        ? featuredSpecies.map(row =>
+            `${row.species}: ${Number(row.average_share || 0).toFixed(1)}%`).join('\n')
+        : '*No species samples yet*';
+    const peaks = featuredSpecies.length
+        ? featuredSpecies.map(row =>
+            `${row.species}: ${formatPeakMinute(row.average_peak_minute)}`).join('\n')
+        : '*No species samples yet*';
+
+    return new EmbedBuilder()
+        .setColor(0x5865F2)
+        .setTitle('📈 Engagement - Population Tracking')
+        .setDescription([
+            '- Inspect how much a certain dinosaur species was played over a period of time.',
+            '- Click the button below to grab an ephemeral message to play around with.',
+            '',
+            `The data collection started ${startedAt}`,
+            `Total Samples in dataset: ${formatNumber(overview.sample_count)}`,
+            SAMPLE_INTERVAL_NOTE
+        ].join('\n'))
+        .setTimestamp(new Date())
+        .addFields(
+            { name: '⏱️ Species Time Shares (avg)', value: shares, inline: true },
+            { name: '⬆️ Population Peaks (avg)', value: peaks, inline: true }
+        );
+}
+
+function createMainComponents() {
+    return [new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`${COMPONENT_PREFIX}inspect`)
+            .setLabel('Inspect Species Engagement Graphs')
+            .setEmoji('🔍')
+            .setStyle(ButtonStyle.Primary)
+    )];
+}
+
+async function publishEngagementEmbedWithClient(client, database) {
+    const channelId = getRequiredChannelId();
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isTextBased() || !channel.messages) {
+        throw new Error(`Channel ${channelId} is not a message-capable text channel`);
+    }
+
+    const payload = {
+        embeds: [createOverviewEmbed(await database.getEngagementOverview())],
+        components: createMainComponents()
+    };
+    const messageId = readStoredMessageIds().engagement_message_id;
+    if (messageId) {
+        let message;
+        try {
+            message = await channel.messages.fetch(messageId);
+        } catch (error) {
+            if (error.code !== 10008) throw error;
+        }
+        if (message) {
+            await message.edit(payload);
+            return messageId;
+        }
+    }
+
+    const message = await channel.send(payload);
+    storeMessageIds({ engagement_message_id: message.id });
+    return message.id;
+}
+
+function createGraph(samples) {
+    const canvas = createCanvas(GRAPH_WIDTH, GRAPH_HEIGHT);
+    const context = canvas.getContext('2d');
+    const plot = {
+        left: GRAPH_PADDING.left,
+        top: GRAPH_PADDING.top,
+        right: GRAPH_WIDTH - GRAPH_PADDING.right,
+        bottom: GRAPH_HEIGHT - GRAPH_PADDING.bottom
+    };
+    const maxCount = Math.max(0, ...samples.map(sample => sample.player_count));
+    const yMaximum = Math.max(1, Math.ceil(maxCount / 5) * 5);
+
+    context.fillStyle = '#17191f';
+    context.fillRect(0, 0, GRAPH_WIDTH, GRAPH_HEIGHT);
+    context.font = '16px sans-serif';
+    context.textAlign = 'right';
+    context.textBaseline = 'middle';
+
+    for (let index = 0; index <= 5; index++) {
+        const value = yMaximum * index / 5;
+        const y = plot.bottom - (plot.bottom - plot.top) * index / 5;
+        context.strokeStyle = '#343741';
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(plot.left, y);
+        context.lineTo(plot.right, y);
+        context.stroke();
+        context.fillStyle = '#c5c8d0';
+        context.fillText(formatNumber(value), plot.left - 12, y);
+    }
+
+    context.strokeStyle = '#b6bbc7';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(plot.left, plot.top);
+    context.lineTo(plot.left, plot.bottom);
+    context.lineTo(plot.right, plot.bottom);
+    context.stroke();
+
+    context.fillStyle = '#c5c8d0';
+    context.textAlign = 'center';
+    context.textBaseline = 'top';
+    const firstTime = samples.length ? Date.parse(samples[0].sampled_at) : Date.now();
+    const lastTime = samples.length > 1
+        ? Date.parse(samples[samples.length - 1].sampled_at)
+        : firstTime;
+    for (let index = 0; index <= 4; index++) {
+        const x = plot.left + (plot.right - plot.left) * index / 4;
+        const timestamp = firstTime + (lastTime - firstTime) * index / 4;
+        const date = new Date(timestamp);
+        const label = `${String(date.getUTCMonth() + 1).padStart(2, '0')}/`
+            + `${String(date.getUTCDate()).padStart(2, '0')} `
+            + `${String(date.getUTCHours()).padStart(2, '0')}:00`;
+        context.fillText(label, x, plot.bottom + 12);
+    }
+    context.font = 'bold 16px sans-serif';
+    context.fillText('Time (UTC)', (plot.left + plot.right) / 2, GRAPH_HEIGHT - 28);
+    context.save();
+    context.translate(24, (plot.top + plot.bottom) / 2);
+    context.rotate(-Math.PI / 2);
+    context.fillText('Population', 0, 0);
+    context.restore();
+
+    if (samples.length) {
+        const span = Math.max(1, lastTime - firstTime);
+        context.beginPath();
+        samples.forEach((sample, index) => {
+            const x = plot.left + (plot.right - plot.left)
+                * (Date.parse(sample.sampled_at) - firstTime) / span;
+            const y = plot.bottom - (plot.bottom - plot.top) * sample.player_count / yMaximum;
+            if (index === 0) context.moveTo(x, y);
+            else context.lineTo(x, y);
+        });
+        context.strokeStyle = '#7289ff';
+        context.lineWidth = 3;
+        context.lineJoin = 'round';
+        context.stroke();
+    }
+
+    return canvas.toBuffer('image/png');
+}
+
+function createGraphComponents(species, periodValue, speciesList) {
+    if (speciesList.length > 25) {
+        throw new Error('Engagement graph supports up to 25 dinosaur species in the selector');
+    }
+    const speciesRow = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId(`${COMPONENT_PREFIX}species`)
+            .setPlaceholder('Select a dinosaur species')
+            .addOptions(speciesList.map(name => ({
+                label: name,
+                value: name,
+                default: name === species
+            })))
+    );
+    const periodRow = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId(`${COMPONENT_PREFIX}period`)
+            .setPlaceholder('Select a time period')
+            .addOptions(GRAPH_PERIODS.map(period => ({
+                label: period.label,
+                value: period.value,
+                default: period.value === periodValue
+            })))
+    );
+    return [speciesRow, periodRow];
+}
+
+function selectedValueFromMessage(interaction, customId, fallback) {
+    for (const row of interaction.message.components) {
+        const component = row.components.find(item => item.customId === customId);
+        const selected = component?.options?.find(option => option.default);
+        if (selected) return selected.value;
+    }
+    return fallback;
+}
+
+async function createGraphResponse(database, species, periodValue) {
+    const period = PERIOD_BY_VALUE.get(periodValue);
+    if (!period) throw new Error(`Invalid engagement period: ${periodValue}`);
+    const speciesList = await database.getEngagementSpecies();
+    if (speciesList.length === 0) {
+        return { content: 'No population data is available yet.', embeds: [], components: [] };
+    }
+    if (!speciesList.includes(species)) species = speciesList[0];
+
+    const latestSample = await database.getLatestEngagementSampleTimestamp();
+    if (!latestSample) {
+        return { content: 'No population data is available yet.', embeds: [], components: [] };
+    }
+    const until = new Date(latestSample);
+    const since = new Date(until.getTime() - period.days * 24 * 60 * 60 * 1000);
+    const samples = await database.getEngagementGraphData(
+        species,
+        since.toISOString(),
+        until.toISOString()
+    );
+    const image = new AttachmentBuilder(createGraph(samples), { name: 'engagement.png' });
+    const embed = new EmbedBuilder()
+        .setColor(0x5865F2)
+        .setTitle(`${species} Population - ${period.label}`)
+        .setDescription('Population counts relative to the latest sample.')
+        .setImage('attachment://engagement.png');
+
+    return {
+        embeds: [embed],
+        files: [image],
+        attachments: [],
+        components: createGraphComponents(species, periodValue, speciesList)
+    };
+}
+
+async function handleEngagementInteraction(interaction, database) {
+    if (!interaction.customId?.startsWith(COMPONENT_PREFIX)) return false;
+
+    if (interaction.isButton() && interaction.customId === `${COMPONENT_PREFIX}inspect`) {
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const species = (await database.getEngagementSpecies())[0];
+        if (!species) {
+            await interaction.editReply({
+                content: 'No population data is available yet.',
+                embeds: [],
+                components: []
+            });
+            return true;
+        }
+        await interaction.editReply(await createGraphResponse(database, species, '1w'));
+        return true;
+    }
+
+    if (interaction.isStringSelectMenu()
+        && [`${COMPONENT_PREFIX}species`, `${COMPONENT_PREFIX}period`]
+            .includes(interaction.customId)) {
+        await interaction.deferUpdate();
+        const species = interaction.customId === `${COMPONENT_PREFIX}species`
+            ? interaction.values[0]
+            : selectedValueFromMessage(
+                interaction,
+                `${COMPONENT_PREFIX}species`,
+                (await database.getEngagementSpecies())[0]
+            );
+        const period = interaction.customId === `${COMPONENT_PREFIX}period`
+            ? interaction.values[0]
+            : selectedValueFromMessage(interaction, `${COMPONENT_PREFIX}period`, '1w');
+        await interaction.editReply(await createGraphResponse(database, species, period));
+        return true;
+    }
+
+    return false;
+}
+
+module.exports = {
+    createGraph,
+    createOverviewEmbed,
+    handleEngagementInteraction,
+    publishEngagementEmbedWithClient
+};

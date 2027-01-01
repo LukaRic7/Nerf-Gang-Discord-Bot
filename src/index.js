@@ -20,6 +20,10 @@ const {
     handleInteraction: handleRecordsInteraction,
     publishRecordsEmbedWithClient
 } = require('./scripts/records.js');
+const {
+    handleEngagementInteraction,
+    publishEngagementEmbedWithClient
+} = require('./scripts/engagement.js');
 const dynamicVoice = require('./scripts/dynamic_voice.js');
 
 // Create the client instance
@@ -55,6 +59,11 @@ async function refreshPublishedMessages() {
         await publishRecordsEmbedWithClient(client, client.db);
     } catch (error) {
         console.error('[Records] Failed to publish:', error);
+    }
+    try {
+        await publishEngagementEmbedWithClient(client, client.db);
+    } catch (error) {
+        console.error('[Engagement] Failed to publish:', error);
     } finally {
         publishedMessagesRefreshRunning = false;
     }
@@ -95,6 +104,25 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
+    if (interaction.customId?.startsWith('engagement:')) {
+        try {
+            if (await handleEngagementInteraction(interaction, interaction.client.db)) return;
+        } catch (error) {
+            console.error('[Engagement] Interaction failed:', error);
+            const response = {
+                content: 'The engagement graph could not be updated. Please try again later.',
+                embeds: [],
+                components: []
+            };
+            if (interaction.deferred || interaction.replied) {
+                await interaction.editReply(response);
+            } else {
+                await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+            }
+        }
+        return;
+    }
+
     if (interaction.customId?.startsWith('records:')) {
         try {
             await handleRecordsInteraction(interaction, interaction.client.db);

@@ -16,6 +16,7 @@ services:
       - GUILD_ID=${GUILD_ID}
       - LEADERBOARD_CHANNEL_ID=${LEADERBOARD_CHANNEL_ID}
       - RECORDS_CHANNEL_ID=${RECORDS_CHANNEL_ID}
+      - ENGAGEMENT_CHANNEL_ID=${ENGAGEMENT_CHANNEL_ID}
     volumes:
       - /home/nerfrecords/data:/app/data
     networks:

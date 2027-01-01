@@ -503,6 +503,117 @@ class DatabaseManager {
         }));
     }
 
+    async getEngagementSpecies() {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const rows = await this.db.all(`
+            SELECT DISTINCT species
+            FROM engagement_counts
+            WHERE species != 'total'
+            ORDER BY species COLLATE NOCASE
+        `);
+        return rows.map(row => row.species);
+    }
+
+    async getEngagementGraphData(species, since, until) {
+        if (!this.db) throw new Error('Database has not been initialized');
+        if (typeof species !== 'string' || !species.trim()) {
+            throw new Error('species must be a non-empty string');
+        }
+        if (!Number.isFinite(Date.parse(since))) {
+            throw new Error('since must be a valid timestamp');
+        }
+        if (!Number.isFinite(Date.parse(until))) {
+            throw new Error('until must be a valid timestamp');
+        }
+        return this.db.all(`
+            SELECT s.fetched_at AS sampled_at, COALESCE(c.count, 0) AS player_count
+            FROM engagement_samples s
+            LEFT JOIN engagement_counts c
+                ON c.sample_id = s.id AND c.species = ?
+            WHERE s.fetched_at >= ? AND s.fetched_at <= ?
+            ORDER BY s.fetched_at ASC, s.id ASC
+        `, [species, since, until]);
+    }
+
+    async getLatestEngagementSampleTimestamp() {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const row = await this.db.get(
+            'SELECT MAX(fetched_at) AS sampled_at FROM engagement_samples'
+        );
+        return row.sampled_at;
+    }
+
+    async getEngagementOverview() {
+        if (!this.db) throw new Error('Database has not been initialized');
+        const dataset = await this.db.get(`
+            SELECT COUNT(*) AS sample_count, MIN(fetched_at) AS started_at
+            FROM engagement_samples
+        `);
+        if (dataset.sample_count === 0) return { ...dataset, species: [] };
+
+        const shares = await this.db.all(`
+            SELECT c.species,
+                SUM(CASE WHEN total.count = 0 THEN 0
+                    ELSE 100.0 * c.count / total.count END) / ? AS average_share
+            FROM engagement_counts c
+            JOIN engagement_counts total
+                ON total.sample_id = c.sample_id AND total.species = 'total'
+            WHERE c.species != 'total'
+            GROUP BY c.species
+            ORDER BY average_share DESC, c.species COLLATE NOCASE
+        `, [dataset.sample_count]);
+        const dailyPeaks = await this.db.all(`
+            WITH ranked_peaks AS (
+                SELECT c.species, s.fetched_at,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY c.species, DATE(s.fetched_at)
+                        ORDER BY c.count DESC, s.fetched_at ASC, s.id ASC
+                    ) AS rank
+                FROM engagement_counts c
+                JOIN engagement_samples s ON s.id = c.sample_id
+                WHERE c.species != 'total'
+            )
+            SELECT species, fetched_at
+            FROM ranked_peaks
+            WHERE rank = 1
+        `);
+        const peakMinutes = new Map();
+        for (const peak of dailyPeaks) {
+            const time = new Date(peak.fetched_at);
+            if (Number.isNaN(time.getTime())) continue;
+            const angle = (time.getUTCHours() * 60 + time.getUTCMinutes()) * 2 * Math.PI / 1440;
+            const current = peakMinutes.get(peak.species) ?? { x: 0, y: 0, count: 0, total: 0 };
+            current.x += Math.cos(angle);
+            current.y += Math.sin(angle);
+            current.count++;
+            current.total += time.getUTCHours() * 60 + time.getUTCMinutes();
+            peakMinutes.set(peak.species, current);
+        }
+
+        return {
+            ...dataset,
+            species: shares.map(row => {
+                const peaks = peakMinutes.get(row.species);
+                let averagePeakMinute = null;
+                if (peaks) {
+                    if (Math.hypot(peaks.x, peaks.y) < 1e-8) {
+                        averagePeakMinute = Math.round(peaks.total / peaks.count) % 1440;
+                    } else {
+                        const angle = Math.atan2(peaks.y, peaks.x);
+                        averagePeakMinute = Math.round(
+                            ((angle + 2 * Math.PI) % (2 * Math.PI)) * 1440 / (2 * Math.PI)
+                        ) % 1440;
+                    }
+                }
+                return {
+                    species: row.species,
+                    average_share: row.average_share,
+                    average_peak_minute: averagePeakMinute
+                };
+            })
+        };
+    }
+
     async getEngagementExtremes(since = null) {
         const filter = since ? 'AND s.fetched_at >= ?' : '';
         return this.db.get(`

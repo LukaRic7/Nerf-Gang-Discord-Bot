@@ -236,3 +236,48 @@ test('records-created usernames never link by name, while explicit IDs allow API
         fs.rmSync(directory, { recursive: true, force: true });
     }
 });
+
+test('engagement overview averages shares across missing species and returns graph samples', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nerf-engagement-'));
+    const database = new DatabaseManager(path.join(directory, 'database.db'));
+
+    try {
+        await database.init();
+        await database.saveEngagementSample({
+            total: 100,
+            populations: [{ species: 'Allosaurus', count: 20 }]
+        }, '2027-01-01T23:00:00.000Z');
+        await database.saveEngagementSample({
+            total: 100,
+            populations: [{ species: 'Allosaurus', count: 20 }]
+        }, '2027-01-02T01:00:00.000Z');
+        await database.saveEngagementSample({
+            total: 100,
+            populations: [{ species: 'Baryonyx', count: 10 }]
+        }, '2027-01-02T02:00:00.000Z');
+
+        const overview = await database.getEngagementOverview();
+        assert.equal(overview.sample_count, 3);
+        assert.equal(overview.started_at, '2027-01-01T23:00:00.000Z');
+        assert.deepEqual(overview.species[0], {
+            species: 'Allosaurus',
+            average_share: 40 / 3,
+            average_peak_minute: 0
+        });
+        assert.deepEqual(await database.getEngagementSpecies(), ['Allosaurus', 'Baryonyx']);
+
+        const graphData = await database.getEngagementGraphData(
+            'Allosaurus',
+            '2027-01-01T23:00:00.000Z',
+            '2027-01-02T02:00:00.000Z'
+        );
+        assert.deepEqual(graphData.map(sample => sample.player_count), [20, 20, 0]);
+        assert.equal(
+            await database.getLatestEngagementSampleTimestamp(),
+            '2027-01-02T02:00:00.000Z'
+        );
+    } finally {
+        await database.close();
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
