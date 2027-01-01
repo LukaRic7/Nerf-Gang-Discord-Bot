@@ -6,9 +6,11 @@ const {
     EmbedBuilder,
     GatewayIntentBits
 } = require('discord.js');
+const {
+    readStoredMessageIds,
+    storeMessageIds
+} = require('../utils/message_ids');
 
-const DEFAULT_GUILD_ID = '1578459431048581170';
-const DEFAULT_CHANNEL_ID = '1584891597269499926';
 const DEFAULT_LIMIT = 10;
 const UPDATE_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const guildMemberCache = new Map();
@@ -19,81 +21,64 @@ const LEADERBOARDS = {
         emoji: '🔪',
         color: 0xff0000,
         fields: [
-            { name: 'All-time', valueKey: 'kills', rankKey: 'kills_rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'all-time', timestampKeys: ['updated_at'] },
-            { name: 'Monthly', valueKey: 'monthly_kills', rankKey: 'monthly_kills_rank', ratioKey: 'monthly_kd_ratio', unit: 'kills', period: 'monthly', timestampKeys: ['monthly_kills_updated_at', 'monthly_updated_at', 'updated_at'] }
-        ],
-        updatedAtKey: 'kills_updated_at'
+            { name: 'All-time', sourceKey: 'kills_alltime', valueKey: 'kills', rankKey: 'rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'all-time' },
+            { name: 'Monthly', sourceKey: 'kills_monthly', valueKey: 'kills', rankKey: 'rank', ratioKey: 'kd_ratio', unit: 'kills', period: 'monthly' }
+        ]
     },
     nesting: {
         title: 'Nesting Leaderboard',
         emoji: '🪹',
         color: 0x82c91e,
         fields: [
-            { name: 'All-time', valueKey: 'nest_points', rankKey: 'nesting_rank', unit: 'points', babyKeys: ['babies', 'baby_count', 'nest_babies'], period: 'all-time', timestampKeys: ['updated_at'] },
-            { name: 'Weekly', valueKey: 'weekly_nest_points', rankKey: 'weekly_nesting_rank', unit: 'points', babyKeys: ['weekly_babies', 'babies', 'baby_count', 'nest_babies'], period: 'weekly', timestampKeys: ['weekly_nesting_updated_at', 'weekly_updated_at', 'updated_at'] }
-        ],
-        updatedAtKey: 'nesting_updated_at'
+            { name: 'All-time', sourceKey: 'nesting_alltime', valueKey: 'points', rankKey: 'rank', unit: 'points', babyKeys: ['babies'], period: 'all-time' },
+            { name: 'Weekly', sourceKey: 'nesting_weekly', valueKey: 'points', rankKey: 'rank', unit: 'points', babyKeys: ['babies'], period: 'weekly' }
+        ]
     },
     playtime: {
         title: 'Playtime Leaderboard',
         emoji: '⏱️',
         color: 0x339af0,
         fields: [
-            { name: 'All-time', valueKey: 'playtime_minutes', rankKey: 'playtime_rank', unit: '', period: 'all-time', timestampKeys: ['updated_at'] },
-            { name: 'Weekly', valueKey: 'weekly_playtime_minutes', rankKey: 'weekly_playtime_rank', unit: '', period: 'weekly', timestampKeys: ['weekly_playtime_updated_at', 'weekly_updated_at', 'updated_at'] }
-        ],
-        updatedAtKey: 'playtime_updated_at'
+            { name: 'All-time', sourceKey: 'playtime_alltime', valueKey: 'minutes', rankKey: 'rank', unit: '', format: 'playtime', period: 'all-time' },
+            { name: 'Weekly', sourceKey: 'playtime_weekly', valueKey: 'minutes', rankKey: 'rank', unit: '', format: 'playtime', period: 'weekly' }
+        ]
     },
     wealth: {
         title: 'Wealth Leaderboard',
         emoji: '💰',
         color: 0xf59f00,
         fields: [
-            { name: 'Bones', valueKey: 'bones', rankKey: 'bones_rank', unit: 'bones' },
-            { name: 'Meat', valueKey: 'meat', rankKey: 'meat_rank', unit: 'meat' }
-        ],
-        updatedAtKeys: ['bones_updated_at', 'meat_updated_at']
+            { name: 'Bones', sourceKey: 'bones', valueKey: 'bones', rankKey: 'rank', unit: 'bones' },
+            { name: 'Meat', sourceKey: 'meat', valueKey: 'meat', rankKey: 'rank', unit: 'meat' }
+        ]
     }
 };
 
-function getMessageIdFilePath() {
-    if (process.env.LEADERBOARD_MESSAGE_ID_FILE) return process.env.LEADERBOARD_MESSAGE_ID_FILE;
-    return fs.existsSync('/app/data')
-        ? '/app/data/leaderboard_message_ids.json'
-        : path.join(process.cwd(), 'data', 'leaderboard_message_ids.json');
-}
-
-function readStoredMessageIds() {
-    const stored = {};
-    try {
-        Object.assign(stored, JSON.parse(fs.readFileSync(getMessageIdFilePath(), 'utf8')));
-    } catch {}
-
-    for (const name of Object.keys(LEADERBOARDS)) {
-        const envName = `${name.toUpperCase()}_LEADERBOARD_MESSAGE_ID`;
-        if (process.env[envName]) stored[`${name}_leaderboard_message_id`] = process.env[envName];
-    }
-    if (process.env.KILLS_LEADERBOARD_MESSAGE_ID) {
-        stored.kills_leaderboard_message_id = process.env.KILLS_LEADERBOARD_MESSAGE_ID;
-    }
-    return stored;
-}
+const SOURCE_TABLES = {
+    kills_alltime: { table: 'kills_alltime', kdTable: 'kd_alltime' },
+    kills_monthly: { table: 'kills_monthly', kdTable: 'kd_monthly' },
+    nesting_alltime: { table: 'nesting_alltime' },
+    nesting_weekly: { table: 'nesting_weekly' },
+    playtime_alltime: { table: 'playtime_alltime' },
+    playtime_weekly: { table: 'playtime_weekly' },
+    bones: { table: 'bones_leaderboard' },
+    meat: { table: 'meat_leaderboard' }
+};
 
 function readStoredMessageId(name = 'kills') {
     return readStoredMessageIds()[`${name}_leaderboard_message_id`] || null;
-}
-
-function storeMessageIds(ids) {
-    const filePath = getMessageIdFilePath();
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const stored = readStoredMessageIds();
-    fs.writeFileSync(filePath, `${JSON.stringify({ ...stored, ...ids }, null, 2)}\n`);
 }
 
 function getDatabasePath() {
     if (process.env.DATABASE_PATH) return process.env.DATABASE_PATH;
     if (fs.existsSync('/app/data/database.db')) return '/app/data/database.db';
     return path.join(process.cwd(), 'data', 'database.db');
+}
+
+function getRequiredEnvironmentVariable(name) {
+    const value = process.env[name]?.trim();
+    if (!value) throw new Error(`Missing ${name} environment variable`);
+    return value;
 }
 
 function openDatabaseReadOnly(databasePath) {
@@ -106,12 +91,6 @@ function openDatabaseReadOnly(databasePath) {
 function all(database, sql) {
     return new Promise((resolve, reject) => {
         database.all(sql, (error, rows) => error ? reject(error) : resolve(rows));
-    });
-}
-
-function get(database, sql) {
-    return new Promise((resolve, reject) => {
-        database.get(sql, (error, row) => error ? reject(error) : resolve(row));
     });
 }
 
@@ -128,25 +107,37 @@ async function readLeaderboards() {
 
     const database = await openDatabaseReadOnly(databasePath);
     try {
-        const metadata = await get(database, `
-            SELECT leaderboard_updated_at, kills_updated_at, nesting_updated_at,
-                   playtime_updated_at, monthly_kills_updated_at,
-                   weekly_nesting_updated_at, weekly_playtime_updated_at,
-                   meat_updated_at, bones_updated_at
-            FROM metadata WHERE id = 1
+        const statusRows = await all(database, `
+            SELECT leaderboard_key, refreshed_at
+            FROM leaderboard_status
         `);
+        const statuses = Object.fromEntries(
+            statusRows.map(row => [row.leaderboard_key, row.refreshed_at])
+        );
+        const rows = {};
 
-        const rows = await all(database, `
-            SELECT l.*,
-                   COALESCE(NULLIF(p.discord_id, ''), NULLIF(l.discord_id, '')) AS resolved_discord_id,
-                   p.discord_name, p.steam_name
-            FROM leaderboard l
-            JOIN players p ON p.steam_id = l.steam_id
-            WHERE COALESCE(NULLIF(p.discord_id, ''), NULLIF(l.discord_id, '')) IS NOT NULL
-            ORDER BY l.kills DESC
-        `);
+        for (const [sourceKey, source] of Object.entries(SOURCE_TABLES)) {
+            const kdJoin = source.kdTable
+                ? `LEFT JOIN "${source.kdTable}" kd ON kd.player_id = l.player_id`
+                : '';
+            const kdColumn = source.kdTable
+                ? `, COALESCE(kd.kd,
+                    CASE WHEN l.deaths = 0 THEN CAST(l.kills AS REAL)
+                    ELSE CAST(l.kills AS REAL) / l.deaths END) AS kd_ratio`
+                : '';
+            rows[sourceKey] = await all(database, `
+                SELECT l.*,
+                       p.discord_id AS resolved_discord_id,
+                       p.discord_name, p.steam_name${kdColumn}
+                FROM "${source.table}" l
+                JOIN players p ON p.id = l.player_id
+                ${kdJoin}
+                WHERE NULLIF(TRIM(p.discord_id), '') IS NOT NULL
+                ORDER BY l.rank ASC
+            `);
+        }
 
-        return { metadata: metadata || {}, rows, databasePath };
+        return { statuses, rows, databasePath };
     } finally {
         await close(database);
     }
@@ -157,25 +148,11 @@ function formatNumber(value) {
 }
 
 function formatPlaytime(minutes) {
-    const total = Number(minutes || 0);
+    const total = Math.round(Number(minutes || 0));
     const hours = Math.floor(total / 60);
     const remainder = total % 60;
     if (hours > 0) return `${formatNumber(hours)}h ${remainder}m`;
     return `${remainder}m`;
-}
-
-function formatDatabaseAge(updatedAt, databasePath) {
-    let referenceTime = Date.parse(updatedAt);
-    if (Number.isNaN(referenceTime)) {
-        try { referenceTime = fs.statSync(databasePath).mtimeMs; } catch { referenceTime = Date.now(); }
-    }
-    const elapsed = Math.max(0, Math.floor((Date.now() - referenceTime) / 60000));
-    const days = Math.floor(elapsed / 1440);
-    const hours = Math.floor((elapsed % 1440) / 60);
-    const minutes = elapsed % 60;
-    if (days > 0) return `${days}d ${hours}h`;
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
 }
 
 function escapeMarkdown(value) {
@@ -220,7 +197,7 @@ function formatRows(rows, field) {
             ? ''
             : ` (#${formatNumber(row[field.rankKey])})`;
         let value = formatNumber(row[field.valueKey]);
-        if (field.valueKey.includes('playtime')) value = formatPlaytime(row[field.valueKey]);
+        if (field.format === 'playtime') value = formatPlaytime(row[field.valueKey]);
         let detail = '';
         if (field.babyKeys) {
             const babyKey = field.babyKeys.find(key => row[key] != null);
@@ -265,86 +242,66 @@ function getPeriodStartMs(period, now = Date.now()) {
     return null;
 }
 
-function isRowInCurrentPeriod(row, timestampKeys = [], period = 'all-time', now = Date.now()) {
-    if (period !== 'weekly' && period !== 'monthly') return true;
-    const timestampKey = timestampKeys.find(key => row[key] != null);
-    if (!timestampKey) return false;
-    const timestamp = parseDatabaseTimestamp(row[timestampKey]);
-    return Number.isFinite(timestamp) && timestamp >= getPeriodStartMs(period, now);
-}
-
-function rankRows(memberMap, valueKey, rankKey, timestampKeys = [], period = 'all-time', now = Date.now()) {
-    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
+function rankRows(memberMap, field, updatedAt, now = Date.now()) {
+    const configuredLimit = Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT);
+    const limit = Number.isInteger(configuredLimit) && configuredLimit > 0
+        ? configuredLimit
+        : DEFAULT_LIMIT;
+    if (field.period === 'weekly' || field.period === 'monthly') {
+        const refreshedAt = parseDatabaseTimestamp(updatedAt);
+        if (!Number.isFinite(refreshedAt) || refreshedAt < getPeriodStartMs(field.period, now)) {
+            return [];
+        }
+    }
     return [...memberMap.values()]
-        .filter(row => isRowInCurrentPeriod(row, timestampKeys, period, now))
         .sort((left, right) => {
-            const valueDifference = Number(right[valueKey] || 0) - Number(left[valueKey] || 0);
-            if (valueDifference !== 0) return valueDifference;
-            return Number(left[rankKey] || Number.MAX_SAFE_INTEGER)
-                - Number(right[rankKey] || Number.MAX_SAFE_INTEGER);
-        })
-        .slice(0, limit);
-}
-
-function getCandidateRows(rows, fields) {
-    const limit = Math.max(1, Number(process.env.LEADERBOARD_LIMIT || DEFAULT_LIMIT));
-    const seen = new Set();
-    const candidates = [];
-
-    for (const field of fields) {
-        const ranked = [...rows].sort((left, right) => {
             const valueDifference = Number(right[field.valueKey] || 0) - Number(left[field.valueKey] || 0);
             if (valueDifference !== 0) return valueDifference;
             return Number(left[field.rankKey] || Number.MAX_SAFE_INTEGER)
                 - Number(right[field.rankKey] || Number.MAX_SAFE_INTEGER);
-        }).slice(0, limit);
-
-        for (const row of ranked) {
-            const discordId = String(row.resolved_discord_id || '').trim();
-            if (discordId && !seen.has(discordId)) {
-                seen.add(discordId);
-                candidates.push(row);
-            }
-        }
-    }
-
-    return candidates;
+        })
+        .slice(0, limit);
 }
 
 async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = guildMemberCache) {
     const config = LEADERBOARDS[name];
-    const memberMap = await resolveMembers(guild, leaderboard.rows, memberCache);
-    const fields = config.fields.map(field => ({
-        name: field.name,
-        value: formatRows(rankRows(
-            memberMap,
-            field.valueKey,
-            field.rankKey,
-            field.timestampKeys,
-            field.period
-        ), field),
-        inline: false
-    }));
+    const fields = [];
+    const timestamps = [];
 
-    let updatedAt = leaderboard.metadata[config.updatedAtKey]
-        || leaderboard.metadata.leaderboard_updated_at;
-    if (config.updatedAtKeys) {
-        updatedAt = config.updatedAtKeys
-            .map(key => leaderboard.metadata[key])
-            .find(value => value) || leaderboard.metadata.leaderboard_updated_at;
+    for (const field of config.fields) {
+        const memberMap = await resolveMembers(
+            guild,
+            leaderboard.rows[field.sourceKey] || [],
+            memberCache
+        );
+        const updatedAt = leaderboard.statuses[field.sourceKey];
+        const parsedUpdatedAt = parseDatabaseTimestamp(updatedAt);
+        if (Number.isFinite(parsedUpdatedAt)) timestamps.push(parsedUpdatedAt);
+        fields.push({
+            name: field.name,
+            value: formatRows(rankRows(memberMap, field, updatedAt), field),
+            inline: false
+        });
     }
 
-    return new EmbedBuilder()
+    const footerText = config.fields.map(field => {
+        const updatedAt = leaderboard.statuses[field.sourceKey];
+        const parsed = parseDatabaseTimestamp(updatedAt);
+        const formatted = Number.isFinite(parsed) ? new Date(parsed).toISOString() : 'unavailable';
+        return `${field.name} updated: ${formatted}`;
+    }).join(' • ');
+    const embed = new EmbedBuilder()
         .setTitle(`${config.emoji} ${config.title}`)
         .setColor(config.color)
-        .setTimestamp(new Date())
-        .setFooter({ text: `DB age: ${formatDatabaseAge(updatedAt, leaderboard.databasePath)}` })
+        .setFooter({ text: footerText })
         .addFields(fields);
+    if (timestamps.length > 0) embed.setTimestamp(new Date(Math.max(...timestamps)));
+    return embed;
 }
 
 async function publishAllWithClient(client) {
-    const guildId = process.env.GUILD_ID || DEFAULT_GUILD_ID;
-    const channelId = process.env.CHANNEL_ID || DEFAULT_CHANNEL_ID;
+    const guildId = getRequiredEnvironmentVariable('GUILD_ID');
+    const channelId = getRequiredEnvironmentVariable('LEADERBOARD_CHANNEL_ID');
     const leaderboard = await readLeaderboards();
     const guild = await client.guilds.fetch(guildId);
     const channel = await guild.channels.fetch(channelId);
@@ -387,8 +344,8 @@ async function publish(mode, name, messageId) {
         if (mode === 'all') return await publishAllWithClient(client);
         if (!LEADERBOARDS[name]) throw new Error(`Unknown leaderboard: ${name}`);
 
-        const guildId = process.env.GUILD_ID || DEFAULT_GUILD_ID;
-        const channelId = process.env.CHANNEL_ID || DEFAULT_CHANNEL_ID;
+        const guildId = getRequiredEnvironmentVariable('GUILD_ID');
+        const channelId = getRequiredEnvironmentVariable('LEADERBOARD_CHANNEL_ID');
         const guild = await client.guilds.fetch(guildId);
         const channel = await guild.channels.fetch(channelId);
         const leaderboard = await readLeaderboards();
@@ -427,13 +384,11 @@ module.exports = {
     LEADERBOARDS,
     UPDATE_INTERVAL_MS,
     createLeaderboardEmbed,
-    formatDatabaseAge,
     formatNumber,
     formatPlaytime,
     formatRows,
     getDatabasePath,
     getPeriodStartMs,
-    isRowInCurrentPeriod,
     parseDatabaseTimestamp,
     rankRows,
     readLeaderboards,

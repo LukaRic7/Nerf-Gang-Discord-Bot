@@ -5,8 +5,14 @@ const path = require('path');
 const CommandDeployer = require('./utils/deploy_commands.js');
 const {
     publishAllWithClient,
+    getDatabasePath,
     UPDATE_INTERVAL_MS
 } = require('./scripts/publish_leaderboards.js');
+const DatabaseManager = require('./utils/database.js');
+const {
+    refreshDatabase,
+    startScheduledRefresh
+} = require('./utils/nerf_api.js');
 const {
     handleRolePickerInteraction,
     publishRolePickerWithClient
@@ -31,6 +37,8 @@ for (const filePath of fs.readdirSync(path.join(__dirname, "user_commands"))) {
 
 let leaderboardRefreshRunning = false;
 let leaderboardRefreshStarted = false;
+let databaseManager;
+let stopApiRefresh = () => {};
 async function refreshLeaderboards() {
     if (leaderboardRefreshRunning) return;
     leaderboardRefreshRunning = true;
@@ -49,6 +57,12 @@ async function startLeaderboardRefresh() {
     if (leaderboardRefreshStarted) return;
     leaderboardRefreshStarted = true;
     console.log(`[Bot] Logged in as: "${client.user.tag}"`);
+    try {
+        await refreshDatabase(client.db);
+    } catch (error) {
+        console.error('[Nerf API] Initial refresh failed:', error);
+    }
+    stopApiRefresh = startScheduledRefresh(client.db, { refreshImmediately: false });
     await refreshLeaderboards();
     try {
         await publishRolePickerWithClient(client);
@@ -60,7 +74,11 @@ async function startLeaderboardRefresh() {
 }
 
 // Discord.js v14 uses clientReady for a fully initialized client.
-client.once('clientReady', startLeaderboardRefresh);
+client.once('clientReady', () => {
+    startLeaderboardRefresh().catch(error => {
+        console.error('[Leaderboard] Startup refresh failed:', error);
+    });
+});
 
 client.on('voiceStateUpdate', async (oldState, newState) => {
     await dynamicVoice.onStateUpdated(oldState, newState);
@@ -132,16 +150,12 @@ client.on('interactionCreate', async (interaction) => {
             .setColor(0xff0000)
             .setDescription('The command could not be completed. Please try again later.');
 
-        const replyEmbeds = interaction.client.db
-            ? [await addDatabaseFooter(embed, interaction.client.db)]
-            : [embed];
-
         if (interaction.deferred || interaction.replied) {
             await interaction.editReply({
-                embeds: replyEmbeds, components: []
+                embeds: [embed], components: []
             });
         } else {
-            await interaction.reply({ embeds: replyEmbeds, flags: MessageFlags.Ephemeral });
+            await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
         }
     }
 });
@@ -156,4 +170,34 @@ if (!token) {
     process.exit(1);
 }
 
-client.login(token);
+async function shutdown(signal) {
+    console.log(`[Bot] Shutting down after ${signal}.`);
+    stopApiRefresh();
+    client.destroy();
+    if (databaseManager) await databaseManager.close();
+}
+
+process.once('SIGINT', () => {
+    shutdown('SIGINT').catch(error => console.error('[Database] Shutdown failed:', error));
+});
+process.once('SIGTERM', () => {
+    shutdown('SIGTERM').catch(error => console.error('[Database] Shutdown failed:', error));
+});
+
+async function startBot() {
+    databaseManager = new DatabaseManager(getDatabasePath());
+    await databaseManager.init();
+    client.db = databaseManager;
+    await client.login(token);
+}
+
+startBot().catch(async error => {
+    console.error('[Bot] Startup failed:', error);
+    client.destroy();
+    if (databaseManager) {
+        await databaseManager.close().catch(closeError => {
+            console.error('[Database] Failed to close after startup error:', closeError);
+        });
+    }
+    process.exitCode = 1;
+});

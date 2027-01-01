@@ -1,11 +1,13 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
     EmbedBuilder
 } = require('discord.js');
+const {
+    readStoredMessageIds,
+    storeMessageIds
+} = require('../utils/message_ids');
 
 // Edit these lists to add or remove dinosaur role buttons.
 const ROLE_PICKER_SPECIES = {
@@ -41,31 +43,21 @@ const ROLE_PICKER_SPECIES = {
     ]
 };
 
-const DEFAULT_GUILD_ID = '1578459431048581170';
 const ROLE_PICKER_CHANNEL_ID = '1585636214239797379';
 const ROLE_PICKER_CUSTOM_ID_PREFIX = 'role-picker:';
 
-function getMessageIdFilePath() {
-    if (process.env.ROLE_PICKER_MESSAGE_ID_FILE) return process.env.ROLE_PICKER_MESSAGE_ID_FILE;
-    return fs.existsSync('/app/data')
-        ? '/app/data/role_picker_message_id.json'
-        : path.join(process.cwd(), 'data', 'role_picker_message_id.json');
+function getGuildId() {
+    const guildId = process.env.GUILD_ID?.trim();
+    if (!guildId) throw new Error('Missing GUILD_ID environment variable');
+    return guildId;
 }
 
 function readStoredMessageId() {
-    if (process.env.ROLE_PICKER_MESSAGE_ID) return process.env.ROLE_PICKER_MESSAGE_ID;
-    try {
-        const stored = JSON.parse(fs.readFileSync(getMessageIdFilePath(), 'utf8'));
-        return stored.role_picker_message_id || null;
-    } catch {
-        return null;
-    }
+    return readStoredMessageIds().role_picker_message_id || null;
 }
 
 function storeMessageId(messageId) {
-    const filePath = getMessageIdFilePath();
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, `${JSON.stringify({ role_picker_message_id: messageId }, null, 2)}\n`);
+    storeMessageIds({ role_picker_message_id: messageId });
 }
 
 function createRolePickerEmbed() {
@@ -113,7 +105,7 @@ function createRolePickerComponents(guild = null) {
 }
 
 async function publishRolePickerWithClient(client) {
-    const guildId = process.env.GUILD_ID || DEFAULT_GUILD_ID;
+    const guildId = getGuildId();
     const guild = await client.guilds.fetch(guildId);
     const channel = await guild.channels.fetch(ROLE_PICKER_CHANNEL_ID);
     if (!channel?.isTextBased()) throw new Error(`Channel ${ROLE_PICKER_CHANNEL_ID} is not text-based`);
@@ -161,7 +153,6 @@ async function handleRolePickerInteraction(interaction) {
 }
 
 module.exports = {
-    DEFAULT_GUILD_ID,
     ROLE_PICKER_CHANNEL_ID,
     ROLE_PICKER_CUSTOM_ID_PREFIX,
     ROLE_PICKER_SPECIES,
