@@ -57,6 +57,18 @@ function formatDateTime(value) {
         + `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
 }
 
+function formatProfileDateTime(value) {
+    if (typeof value !== 'string') return 'Unknown time';
+    const dateInput = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
+        ? `${value.replace(' ', 'T')}Z`
+        : value;
+    const date = new Date(dateInput);
+    if (Number.isNaN(date.getTime())) return value;
+    const pad = number => String(number).padStart(2, '0');
+    return `${pad(date.getUTCMonth() + 1)}/${pad(date.getUTCDate())}/${date.getUTCFullYear()} `
+        + `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+}
+
 function formatDuration(minutes) {
     const totalMinutes = Math.max(0, Math.round(Number(minutes) || 0));
     const hours = Math.floor(totalMinutes / 60);
@@ -69,7 +81,7 @@ function createMainEmbed(summary) {
     const lastAuthor = summary.lastNoteAuthor?.discord_displayname
         || summary.lastNoteAuthor?.discord_username;
     const description = [
-        '- Write a note about a person you had an experience with on The Isle - good or bad.',
+        '- Write a note about a player you met on The Isle - good or bad.',
         '- Lookup players, their stats and all their notes people have written about them.',
         '',
         '⚠️ **All notes are public, vile language is not filtered.**',
@@ -310,7 +322,25 @@ function createPolarityView(userId, playerId, note) {
 
 function createLeaderboardSummary(leaderboards) {
     if (!leaderboards.length) return 'Not found in a current leaderboard snapshot.';
-    return leaderboards.map(standing => {
+    const categoryOrder = ['Nesting', 'Kills', 'K/D', 'Playtime', 'Survival', 'Bones', 'Meat'];
+    const periodOrder = ['All-time', 'Monthly', 'Weekly'];
+    const categoryEmojis = {
+        Nesting: '🪹',
+        Kills: '🔪',
+        'K/D': '⚔️',
+        Playtime: '⏱️',
+        Survival: '🦖',
+        Bones: '🦴',
+        Meat: '🥩'
+    };
+    return [...leaderboards].sort((left, right) => {
+        const [leftCategory, leftPeriod] = left.label.split(' — ');
+        const [rightCategory, rightPeriod] = right.label.split(' — ');
+        const categoryDifference = categoryOrder.indexOf(leftCategory) - categoryOrder.indexOf(rightCategory);
+        if (categoryDifference !== 0) return categoryDifference;
+        return periodOrder.indexOf(leftPeriod) - periodOrder.indexOf(rightPeriod);
+    }).map(standing => {
+        const [category, period] = standing.label.split(' — ');
         let value;
         if (standing.format === 'ratio') {
             value = Number(standing.value || 0).toFixed(2);
@@ -322,22 +352,24 @@ function createLeaderboardSummary(leaderboards) {
         const unit = standing.unit ? ` ${standing.unit}` : '';
         const detail = standing.detail == null
             ? ''
-            : standing.label.startsWith('Survival')
+            : category === 'Survival'
                 ? ` (${escapeMarkdown(standing.detail)})`
                 : ` (${formatNumber(standing.detail)} babies)`;
-        return `**${standing.label}:** #${formatNumber(standing.rank)} — ${value}${unit}${detail}`;
+        return `${categoryEmojis[category] || '🏆'} ${category}${period ? ` (${period})` : ''}: `
+            + `**#${formatNumber(standing.rank)}** - ${value}${unit}${detail}`;
     }).join('\n');
 }
 
 function createPlayerEmbed(profile, page = 0) {
     const player = profile.player;
-    const title = truncate(`Player Profile — ${playerName(player)}`, 256);
     const description = [
-        `**Steam name:** ${escapeMarkdown(player.steam_name || 'Not linked')}`,
-        `**Steam ID:** ${inlineId(player.steam_id)}`,
-        `**Discord name:** ${escapeMarkdown(player.discord_name || 'Not linked')}`,
-        `**Discord ID:** ${inlineId(player.discord_id)}`,
-        `**Notes:** ${formatNumber(profile.notes.length)}`
+        `**Steam:** ${escapeMarkdown(player.steam_name || 'Not linked')} ${inlineId(player.steam_id)}`,
+        `**Discord:** ${escapeMarkdown(player.discord_name || 'Not linked')} ${inlineId(player.discord_id)}`,
+        '',
+        '## 🏆 Leaderboard',
+        createLeaderboardSummary(profile.leaderboards),
+        '',
+        '## 📄 Notes'
     ].join('\n');
     const fields = [];
     const start = page * NOTE_PAGE_SIZE;
@@ -354,22 +386,22 @@ function createPlayerEmbed(profile, page = 0) {
                 .join('\n');
             const author = note.author_displayname || note.author_username || 'Unknown user';
             fields.push({
-                name: `Note ${start + index + 1} — ${formatDateTime(note.created_at)}`,
-                value: `\`\`\`diff\n${message}\n\`\`\`\n— ${escapeMarkdown(author)}`,
+                name: truncate(
+                    `Note ${start + index + 1} - ${formatProfileDateTime(note.created_at)} - ${escapeMarkdown(author)}`,
+                    256
+                ),
+                value: `\`\`\`diff\n${message}\n\`\`\``,
                 inline: false
             });
         });
     }
-    fields.push({
-        name: 'Leaderboard standings',
-        value: createLeaderboardSummary(profile.leaderboards),
-        inline: false
-    });
 
-    return new EmbedBuilder()
-        .setTitle(title)
+    const embed = new EmbedBuilder()
+        .setTitle('👤 Player Profile')
         .setDescription(description)
         .addFields(fields);
+    if (player.discord_avatar_url) embed.setThumbnail(player.discord_avatar_url);
+    return embed;
 }
 
 function createProfilePayload(profile, userId, page = 0, sessionId = null) {
@@ -732,6 +764,7 @@ async function handleInteraction(interaction, database) {
 }
 
 module.exports = {
+    createPlayerEmbed,
     createMainEmbed,
     createMainComponents,
     handleInteraction,
