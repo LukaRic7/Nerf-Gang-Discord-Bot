@@ -186,6 +186,36 @@ function formatAxisDate(timestamp, periodValue) {
     return `${month}/${day}`;
 }
 
+function formatGridlineLabel(timestamp, periodValue) {
+    if (periodValue !== '1d') return formatAxisDate(timestamp, periodValue);
+    return `${String(new Date(timestamp).getUTCHours()).padStart(2, '0')}:00`;
+}
+
+function getRollingAverageSamples(samples, start, end) {
+    const startTime = start.getTime();
+    const endTime = end.getTime();
+    const averages = [];
+    let firstInWindow = 0;
+    let total = 0;
+
+    samples.forEach((sample, index) => {
+        const timestamp = Date.parse(sample.sampled_at);
+        total += sample.player_count;
+        while (firstInWindow <= index
+            && Date.parse(samples[firstInWindow].sampled_at) <= timestamp - DAY_MS) {
+            total -= samples[firstInWindow].player_count;
+            firstInWindow++;
+        }
+        if (timestamp >= startTime && timestamp <= endTime) {
+            averages.push({
+                sampled_at: sample.sampled_at,
+                player_count: total / (index - firstInWindow + 1)
+            });
+        }
+    });
+    return averages;
+}
+
 function createGraph(samples, start, end, periodValue, species) {
     const canvas = createCanvas(GRAPH_WIDTH, GRAPH_HEIGHT);
     const context = canvas.getContext('2d');
@@ -264,13 +294,14 @@ function createGraph(samples, start, end, periodValue, species) {
     context.textAlign = 'center';
     context.textBaseline = 'top';
     context.font = '13px sans-serif';
-    const labelStride = Math.max(1, Math.ceil(ticks.length / 12));
+    const labelStride = periodValue === '1d' ? 2 : Math.max(1, Math.ceil(ticks.length / 12));
     ticks.forEach((timestamp, index) => {
         if (index % labelStride !== 0) return;
+        if (timestamp === startTime || timestamp === endTime) return;
         const x = plot.left + (plot.right - plot.left) * (timestamp - startTime)
             / Math.max(1, endTime - startTime);
         if (x < plot.left + 80 || x > plot.right - 80) return;
-        context.fillText(formatAxisDate(timestamp, periodValue), x, plot.bottom + 12);
+        context.fillText(formatGridlineLabel(timestamp, periodValue), x, plot.bottom + 12);
     });
     context.textAlign = 'left';
     context.fillText(formatAxisDate(startTime, periodValue), plot.left, plot.bottom + 12);
@@ -285,38 +316,52 @@ function createGraph(samples, start, end, periodValue, species) {
     context.fillText('Population', 0, 0);
     context.restore();
 
-    if (samples.length) {
-        const span = Math.max(1, endTime - startTime);
+    const span = Math.max(1, endTime - startTime);
+    const drawLine = (points, color, width) => {
+        if (!points.length) return;
         context.beginPath();
-        samples.forEach((sample, index) => {
+        points.forEach((sample, index) => {
             const x = plot.left + (plot.right - plot.left)
                 * (Date.parse(sample.sampled_at) - startTime) / span;
             const y = plot.bottom - (plot.bottom - plot.top) * sample.player_count / yMaximum;
             if (index === 0) context.moveTo(x, y);
             else context.lineTo(x, y);
         });
-        context.strokeStyle = '#7289ff';
-        context.lineWidth = 3;
+        context.strokeStyle = color;
+        context.lineWidth = width;
         context.lineJoin = 'round';
         context.stroke();
-    }
+    };
+    const visibleSamples = samples.filter(sample => {
+        const timestamp = Date.parse(sample.sampled_at);
+        return timestamp >= startTime && timestamp <= endTime;
+    });
+    drawLine(visibleSamples, '#7289ff', 2);
+    drawLine(getRollingAverageSamples(samples, start, end), '#f1c40f', 3);
 
     return canvas.toBuffer('image/png');
 }
 
 function createGraphComponents(species, periodValue, speciesList) {
-    if (speciesList.length > 25) {
-        throw new Error('Engagement graph supports up to 25 dinosaur species in the selector');
+    if (speciesList.length > 24) {
+        throw new Error('Engagement graph supports up to 24 dinosaur species plus total population');
     }
     const speciesRow = new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
             .setCustomId(`${COMPONENT_PREFIX}species`)
             .setPlaceholder('Select a dinosaur species')
-            .addOptions(speciesList.map(name => ({
-                label: name,
-                value: name,
-                default: name === species
-            })))
+            .addOptions(
+                ...speciesList.map(name => ({
+                    label: name,
+                    value: name,
+                    default: name === species
+                })),
+                {
+                    label: 'TOTAL POPULATION',
+                    value: 'total',
+                    default: species === 'total'
+                }
+            )
     );
     const periodRow = new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
@@ -344,10 +389,9 @@ async function createGraphResponse(database, species, periodValue) {
     const period = PERIOD_BY_VALUE.get(periodValue);
     if (!period) throw new Error(`Invalid engagement period: ${periodValue}`);
     const speciesList = await database.getEngagementSpecies();
-    if (speciesList.length === 0) {
-        return { content: 'No population data is available yet.', embeds: [], components: [] };
+    if (species !== 'total' && !speciesList.includes(species)) {
+        species = speciesList[0] ?? 'total';
     }
-    if (!speciesList.includes(species)) species = speciesList[0];
 
     const latestSample = await database.getLatestEngagementSampleTimestamp();
     if (!latestSample) {
@@ -355,19 +399,30 @@ async function createGraphResponse(database, species, periodValue) {
     }
     const until = new Date(latestSample);
     const since = new Date(until.getTime() - period.days * 24 * 60 * 60 * 1000);
+    const historySince = new Date(since.getTime() - DAY_MS);
     const samples = await database.getEngagementGraphData(
         species,
-        since.toISOString(),
+        historySince.toISOString(),
         until.toISOString()
     );
     const image = new AttachmentBuilder(
         createGraph(samples, since, until, period.value, species),
         { name: 'engagement.png' }
     );
+    const gridlineDescription = period.value === '1d'
+        ? 'hourly at :00 UTC'
+        : period.value === '1w' || period.value === '2w'
+            ? 'daily at 00:00 UTC'
+            : 'Mondays at 00:00 UTC';
+    const populationLimit = SPECIES_POPULATION_LIMITS[species];
     const embed = new EmbedBuilder()
         .setColor(0x5865F2)
-        .setTitle(`${species} Population - ${period.label}`)
-        .setDescription('Population counts relative to the latest sample.')
+        .setTitle(`${species === 'total' ? 'Total Population' : species} - ${period.label}`)
+        .setDescription(
+            `Blue: population · Yellow: 24h rolling average`
+            + `${populationLimit ? ' · Dashed red: population limit' : ''}. `
+            + `Vertical lines: ${gridlineDescription}.`
+        )
         .setImage('attachment://engagement.png');
 
     return {
@@ -384,15 +439,7 @@ async function handleEngagementInteraction(interaction, database) {
     if (interaction.isButton() && interaction.customId === `${COMPONENT_PREFIX}inspect`) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const species = (await database.getEngagementSpecies())[0];
-        if (!species) {
-            await interaction.editReply({
-                content: 'No population data is available yet.',
-                embeds: [],
-                components: []
-            });
-            return true;
-        }
-        await interaction.editReply(await createGraphResponse(database, species, '1w'));
+        await interaction.editReply(await createGraphResponse(database, species ?? 'total', '1w'));
         return true;
     }
 
@@ -405,7 +452,7 @@ async function handleEngagementInteraction(interaction, database) {
             : selectedValueFromMessage(
                 interaction,
                 `${COMPONENT_PREFIX}species`,
-                (await database.getEngagementSpecies())[0]
+                (await database.getEngagementSpecies())[0] ?? 'total'
             );
         const period = interaction.customId === `${COMPONENT_PREFIX}period`
             ? interaction.values[0]
@@ -419,7 +466,10 @@ async function handleEngagementInteraction(interaction, database) {
 
 module.exports = {
     createGraph,
+    createGraphComponents,
     createOverviewEmbed,
+    createGraphResponse,
+    getRollingAverageSamples,
     getGridlineTimestamps,
     handleEngagementInteraction,
     publishEngagementEmbedWithClient

@@ -1,8 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+    createGraphComponents,
+    createGraphResponse,
     createOverviewEmbed,
-    getGridlineTimestamps
+    getGridlineTimestamps,
+    getRollingAverageSamples
 } = require('../scripts/engagement');
 
 test('engagement overview formats sample totals and includes all species', () => {
@@ -60,4 +63,60 @@ test('engagement graph gridlines follow the selected UTC calendar interval', () 
                 && date.getUTCMinutes() === 0;
         }));
     }
+});
+
+test('24-hour rolling averages exclude samples outside the trailing window', () => {
+    const samples = [
+        { sampled_at: '2027-01-01T00:00:00.000Z', player_count: 10 },
+        { sampled_at: '2027-01-01T12:00:00.000Z', player_count: 20 },
+        { sampled_at: '2027-01-02T00:00:00.000Z', player_count: 30 },
+        { sampled_at: '2027-01-02T01:00:00.000Z', player_count: 40 }
+    ];
+
+    assert.deepEqual(
+        getRollingAverageSamples(
+            samples,
+            new Date('2027-01-02T00:00:00.000Z'),
+            new Date('2027-01-02T01:00:00.000Z')
+        ),
+        [
+            { sampled_at: '2027-01-02T00:00:00.000Z', player_count: 25 },
+            { sampled_at: '2027-01-02T01:00:00.000Z', player_count: 30 }
+        ]
+    );
+});
+
+test('total population is selectable and graphs it with period guide descriptions', async () => {
+    const selector = createGraphComponents('total', '1w', ['Allosaurus'])
+        .map(row => row.toJSON())[0].components[0];
+    assert.deepEqual(
+        selector.options.map(option => option.value),
+        ['Allosaurus', 'total']
+    );
+    assert.equal(selector.options[1].default, true);
+
+    let query;
+    const response = await createGraphResponse({
+        async getEngagementSpecies() {
+            return ['Allosaurus'];
+        },
+        async getLatestEngagementSampleTimestamp() {
+            return '2027-01-10T12:00:00.000Z';
+        },
+        async getEngagementGraphData(species, since, until) {
+            query = { species, since, until };
+            return [
+                { sampled_at: '2027-01-10T11:00:00.000Z', player_count: 120 },
+                { sampled_at: '2027-01-10T12:00:00.000Z', player_count: 130 }
+            ];
+        }
+    }, 'total', '1w');
+    const embed = response.embeds[0].toJSON();
+
+    assert.equal(query.species, 'total');
+    assert.equal(query.since, '2027-01-02T12:00:00.000Z');
+    assert.equal(query.until, '2027-01-10T12:00:00.000Z');
+    assert.equal(embed.title, 'Total Population - 1 Week');
+    assert.match(embed.description, /Yellow: 24h rolling average/);
+    assert.match(embed.description, /Vertical lines: daily at 00:00 UTC/);
 });
