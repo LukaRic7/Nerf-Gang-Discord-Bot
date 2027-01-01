@@ -25,6 +25,7 @@ const {
     publishEngagementEmbedWithClient
 } = require('./scripts/engagement.js');
 const dynamicVoice = require('./scripts/dynamic_voice.js');
+const { logInteraction } = require('./utils/interaction_logger.js');
 
 // Create the client instance
 const client = new Client({
@@ -104,6 +105,8 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 
 // Handle bot interactions
 client.on('interactionCreate', async (interaction) => {
+    logInteraction(interaction);
+
     if (interaction.customId?.startsWith('engagement:')) {
         try {
             if (await handleEngagementInteraction(interaction, interaction.client.db)) return;
@@ -188,12 +191,6 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (!interaction.isChatInputCommand()) return;
-
-    // Log the entire slash command used
-    const optionValues = interaction.options.data.map(option => option.value).join(' | ');
-    const username = interaction.user.username;
-    const stringCommand = `/${interaction.commandName} ${optionValues}`;
-    console.log(`[Commands] "${username}" => "${stringCommand}"`);
 
     // Grab the command data from the collection
     const command = interaction.client.commands.get(interaction.commandName);
