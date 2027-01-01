@@ -12,7 +12,7 @@ const {
 } = require('../utils/message_ids');
 
 const DEFAULT_LIMIT = 10;
-const UPDATE_INTERVAL_MS = 2 * 60 * 60 * 1000;
+const UPDATE_INTERVAL_MS = 0.5 * 60 * 60 * 1000;
 const guildMemberCache = new Map();
 
 const LEADERBOARDS = {
