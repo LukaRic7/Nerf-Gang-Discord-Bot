@@ -24,7 +24,28 @@ test('engagement overview formats sample totals and includes all species', () =>
     assert.equal(embed.fields[0].value.split('\n').length, species.length);
     assert.match(embed.fields[0].value, /Dinosaur 24: \*\*23\.5%\*\*/);
     assert.equal(embed.fields[1].value.split('\n').length, species.length);
-    assert.match(embed.fields[1].value, /Dinosaur 24: <t:\d+:t>/);
+    assert.match(embed.fields[1].value, /Dinosaur 24: 08:20 UTC/);
+    assert.match(embed.description, /average time of each species' daily population maximum/);
+});
+
+test('population peak times are displayed in ascending UTC order', () => {
+    const embed = createOverviewEmbed({
+        sample_count: 4,
+        started_at: '2027-01-01T00:00:00.000Z',
+        species: [
+            { species: 'Baryonyx', average_share: 1, average_peak_minute: 18 * 60 },
+            { species: 'Deinosuchus', average_share: 1, average_peak_minute: 22 * 60 + 39 },
+            { species: 'Omniraptor', average_share: 1, average_peak_minute: 15 * 60 },
+            { species: 'Allosaurus', average_share: 1, average_peak_minute: 17 * 60 }
+        ]
+    }).toJSON();
+
+    assert.deepEqual(embed.fields[1].value.split('\n'), [
+        'Omniraptor: 15:00 UTC',
+        'Allosaurus: 17:00 UTC',
+        'Baryonyx: 18:00 UTC',
+        'Deinosuchus: 22:39 UTC'
+    ]);
 });
 
 test('engagement graph gridlines follow the selected UTC calendar interval', () => {

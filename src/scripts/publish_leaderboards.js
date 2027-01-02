@@ -137,6 +137,7 @@ async function readLeaderboards() {
             statusRows.map(row => [row.leaderboard_key, row.refreshed_at])
         );
         const rows = {};
+        const thresholds = {};
 
         for (const [sourceKey, source] of Object.entries(SOURCE_TABLES)) {
             rows[sourceKey] = await all(database, `
@@ -148,9 +149,15 @@ async function readLeaderboards() {
                 WHERE NULLIF(TRIM(p.discord_id), '') IS NOT NULL
                 ORDER BY l.rank ASC
             `);
+            const thresholdRows = await all(database, `
+                SELECT *
+                FROM "${source.table}"
+                WHERE rank = 500
+            `);
+            thresholds[sourceKey] = thresholdRows[0] || null;
         }
 
-        return { statuses, rows, databasePath };
+        return { statuses, rows, thresholds, databasePath };
     } finally {
         await close(database);
     }
@@ -210,27 +217,45 @@ async function resolveMembers(guild, rows, memberCache = guildMemberCache) {
     return linked;
 }
 
-function formatRows(rows, field) {
-    if (!rows.length) return 'No linked server members found';
-    return rows.map((row, index) => {
-        const rank = row[field.rankKey] == null
-            ? ''
-            : ` (#${formatNumber(row[field.rankKey])})`;
-        let value = formatNumber(row[field.valueKey]);
-        if (field.format === 'playtime') value = formatPlaytime(row[field.valueKey]);
-        if (field.format === 'ratio') value = formatRatio(row[field.valueKey]);
-        let detail = '';
-        if (field.babyKeys) {
-            const babyKey = field.babyKeys.find(key => row[key] != null);
-            const babies = Number(row[babyKey] || 0);
-            detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
-        }
-        if (field.detailKey && row[field.detailKey]) {
-            detail = ` (${escapeMarkdown(row[field.detailKey])})`;
-        }
-        const unit = field.unit ? ` ${field.unit}` : '';
-        return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value}${unit}${detail}`;
-    }).join('\n');
+function formatLeaderboardValue(value, field) {
+    if (field.format === 'playtime') return formatPlaytime(value);
+    if (field.format === 'ratio') return formatRatio(value);
+    return formatNumber(value);
+}
+
+function formatRows(rows, field, thresholdRow = null) {
+    const formattedRows = rows.length
+        ? rows.map((row, index) => {
+            const rank = row[field.rankKey] == null
+                ? ''
+                : ` (#${formatNumber(row[field.rankKey])})`;
+            const value = formatLeaderboardValue(row[field.valueKey], field);
+            let detail = '';
+            if (field.babyKeys) {
+                const babyKey = field.babyKeys.find(key => row[key] != null);
+                const babies = Number(row[babyKey] || 0);
+                detail = babyKey ? ` (${formatNumber(babies)} babies)` : '';
+            }
+            if (field.detailKey && row[field.detailKey]) {
+                detail = ` (${escapeMarkdown(row[field.detailKey])})`;
+            }
+            const unit = field.unit ? ` ${field.unit}` : '';
+            return `**#${index + 1}**${rank} - **${escapeMarkdown(row.name)}** • ${value}${unit}${detail}`;
+        }).join('\n')
+        : '*No linked server members found*';
+
+    const thresholdValue = thresholdRow?.[field.valueKey];
+    if (
+        rows.length >= DEFAULT_LIMIT
+        || thresholdValue == null
+        || !Number.isFinite(Number(thresholdValue))
+    ) {
+        return formattedRows;
+    }
+
+    const formattedThreshold = formatLeaderboardValue(thresholdValue, field);
+    const unit = field.unit ? ` ${field.unit}` : '';
+    return `${formattedRows}\n-# Reach at least ${formattedThreshold}${unit} to be on the leaderboard.`;
 }
 
 function parseDatabaseTimestamp(value) {
@@ -307,9 +332,14 @@ async function createLeaderboardEmbed(guild, leaderboard, name, memberCache = gu
         const updatedAt = leaderboard.statuses[field.sourceKey];
         const parsedUpdatedAt = parseDatabaseTimestamp(updatedAt);
         if (Number.isFinite(parsedUpdatedAt)) timestamps.push(parsedUpdatedAt);
+        const rows = rankRows(memberMap, field, updatedAt);
         fields.push({
             name: field.name,
-            value: formatRows(rankRows(memberMap, field, updatedAt), field),
+            value: formatRows(
+                rows,
+                field,
+                leaderboard.thresholds?.[field.sourceKey]
+            ),
             inline: false
         });
     }

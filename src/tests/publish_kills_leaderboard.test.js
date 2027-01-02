@@ -47,6 +47,10 @@ test('leaderboard embed shows source update timestamps and only database-linked 
                 }
             ]
         },
+        thresholds: {
+            kills_alltime: { kills: 500 },
+            kills_monthly: { kills: 250 }
+        },
         statuses: {
             kills_alltime: allTimeUpdatedAt,
             kills_monthly: monthlyUpdatedAt
@@ -61,6 +65,10 @@ test('leaderboard embed shows source update timestamps and only database-linked 
     );
     assert.doesNotMatch(data.footer.text, /DB age/i);
     assert.match(data.fields[0].value, /Guild Player.*120 kills/);
+    assert.match(
+        data.fields[0].value,
+        /Reach at least 500 kills to be on the leaderboard\./
+    );
     assert.doesNotMatch(data.fields[0].value, /Not In Database/);
 });
 
@@ -154,6 +162,28 @@ test('nesting rows include the baby count from the API', () => {
 
     assert.match(value, /50 points \(30 babies\)/);
     assert.match(value, /20 points \(12 babies\)/);
+});
+
+test('leaderboard fields under ten rows show the rank-500 threshold', () => {
+    const field = LEADERBOARDS.nesting.fields[0];
+    const rows = [
+        { name: 'Ginger', rank: 21, points: 5200, babies: 2742 },
+        { name: 'Popel', rank: 53, points: 2743, babies: 1149 },
+        { name: 'Victorine', rank: 91, points: 2039, babies: 646 },
+        { name: 'Kathi', rank: 125, points: 1592, babies: 698 },
+        { name: 'Luka Jacobsen', rank: 133, points: 1499, babies: 730 },
+        { name: 'Mr.FoX!', rank: 166, points: 1269, babies: 374 }
+    ];
+
+    const value = formatRows(rows, field, { points: 1109 });
+
+    assert.match(value, /Reach at least 1,109 points to be on the leaderboard\./);
+    assert.equal(
+        formatRows([...rows, ...rows.slice(0, 4)], field, { points: 1109 })
+            .includes('Reach at least'),
+        false
+    );
+    assert.equal(formatRows(rows, field).includes('Reach at least'), false);
 });
 
 test('K/D and survival leaderboard rows format ratios, duration, and dinosaur', () => {

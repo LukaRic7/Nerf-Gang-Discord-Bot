@@ -69,17 +69,15 @@ function formatNumber(value) {
     return Number(value || 0).toLocaleString('en-US');
 }
 
-function formatPeakTimestamp(minute) {
-    if (!Number.isInteger(minute)) return 'N/A';
-    const today = new Date();
-    const timestamp = Date.UTC(
-        today.getUTCFullYear(),
-        today.getUTCMonth(),
-        today.getUTCDate(),
-        Math.floor(minute / 60),
-        minute % 60
-    );
-    return `<t:${Math.floor(timestamp / 1000)}:t>`;
+function isValidPeakMinute(minute) {
+    return Number.isInteger(minute) && minute >= 0 && minute < 24 * 60;
+}
+
+function formatPeakTime(minute) {
+    if (!isValidPeakMinute(minute)) return 'N/A';
+    const hours = String(Math.floor(minute / 60)).padStart(2, '0');
+    const minutes = String(minute % 60).padStart(2, '0');
+    return `${hours}:${minutes} UTC`;
 }
 
 function createOverviewEmbed(overview) {
@@ -91,8 +89,18 @@ function createOverviewEmbed(overview) {
             `${row.species}: **${Number(row.average_share || 0).toFixed(1)}%**`).join('\n')
         : '*No species samples yet*';
     const peaks = overview.species.length
-        ? overview.species.map(row =>
-            `${row.species}: ${formatPeakTimestamp(row.average_peak_minute)}`).join('\n')
+        ? [...overview.species]
+            .sort((left, right) => {
+                const leftMinute = isValidPeakMinute(left.average_peak_minute)
+                    ? left.average_peak_minute
+                    : Infinity;
+                const rightMinute = isValidPeakMinute(right.average_peak_minute)
+                    ? right.average_peak_minute
+                    : Infinity;
+                return leftMinute - rightMinute;
+            })
+            .map(row => `${row.species}: ${formatPeakTime(row.average_peak_minute)}`)
+            .join('\n')
         : '*No species samples yet*';
 
     return new EmbedBuilder()
@@ -104,12 +112,13 @@ function createOverviewEmbed(overview) {
             '',
             `The data collection started ${startedAt}`,
             `Total Samples in dataset: \`${formatNumber(overview.sample_count)}\``,
+            "Population peak time is the average time of each species' daily population maximum, shown in UTC.",
             SAMPLE_INTERVAL_NOTE
         ].join('\n'))
         .setTimestamp(new Date())
         .addFields(
             { name: '⏱️ Species Time Shares (avg)', value: shares, inline: true },
-            { name: '⬆️ Population Peaks (avg)', value: peaks, inline: true }
+            { name: '⬆️ Population Peaks (avg daily time, UTC)', value: peaks, inline: true }
         );
 }
 
